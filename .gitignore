@@ -17,6 +17,10 @@
 [Ll]istings/
 [Oo]ut/
 
+# Keil target output and generated VS Code config
+MDK-ARM/Test/
+MDK-ARM/.vscode/
+
 # Compiler and linker outputs
 *.o
 *.obj
@@ -29,6 +33,7 @@
 *.map
 *.lst
 *.lnp
+*.iex
 *.i
 *.ii
 *.su
@@ -39,6 +44,7 @@
 
 # Logs and temporary files
 *.log
+*.log.lock
 *.tmp
 *.temp
 *~
@@ -51,7 +57,44 @@
 !.vscode/tasks.json
 !.vscode/c_cpp_properties.json
 
+# macOS / JetBrains / Visual Studio local files
+.DS_Store
+._*
+.idea/
+*.iml
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.VC.opendb
+.metadata/
+
+# Python / CMake build caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+CMakeCache.txt
+CMakeFiles/
+cmake-build-*/
+
+# Patch and editor leftovers
+*.orig
+*.rej
+*.swp
+*.swo
+
+# Coverage and firmware images
+*.gcov
+*.profraw
+*.profdata
+*.dfu
+*.uf2
+
 # Windows local files
 Thumbs.db
 Desktop.ini
 $RECYCLE.BIN/
+
+# WorkBuddy local workspace data
+.workbuddy/
