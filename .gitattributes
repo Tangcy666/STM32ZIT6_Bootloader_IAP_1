@@ -1,0 +1,25 @@
+# Normalize text files automatically.
+* text=auto
+
+# Script line endings.
+*.sh text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Common binary files.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.bmp binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.7z binary
+*.bin binary
+*.elf binary
+*.axf binary
+*.o binary
+*.a binary
+*.lib binary

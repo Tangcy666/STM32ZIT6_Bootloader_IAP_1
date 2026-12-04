@@ -1,0 +1,57 @@
+# Keil MDK: user-specific state (keep *.uvprojx)
+*.uvopt
+*.uvoptx
+*.uvgui
+*.uvgui.*
+*.uvguix
+*.uvguix.*
+*.bak
+*.dep
+*.scvd
+
+# Build output directories
+[Bb]uild/
+[Dd]ebug/
+[Rr]elease/
+[Oo]bjects/
+[Ll]istings/
+[Oo]ut/
+
+# Compiler and linker outputs
+*.o
+*.obj
+*.d
+*.crf
+*.elf
+*.axf
+*.bin
+*.hex
+*.map
+*.lst
+*.lnp
+*.i
+*.ii
+*.su
+*.gcno
+*.gcda
+*.build_log.htm
+*.build_log.html
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+*~
+
+# VS Code: keep shareable project settings
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/c_cpp_properties.json
+
+# Windows local files
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
