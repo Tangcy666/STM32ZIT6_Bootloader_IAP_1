@@ -45,7 +45,6 @@ typedef struct
 extern Uart_Instance_t Uart_Debug;
 
 /* HMI串口实例 */
-extern Uart_Instance_t Uart_HMI;
 
 /* 初始化串口实例 */
 void Uart_Init(Uart_Instance_t *uart_instance);

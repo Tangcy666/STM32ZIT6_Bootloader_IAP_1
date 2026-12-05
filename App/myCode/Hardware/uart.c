@@ -7,13 +7,9 @@
 #include "uart.h"
 
 extern UART_HandleTypeDef huart1;
-extern UART_HandleTypeDef huart3;
 
 Uart_Instance_t Uart_Debug = {
     .huart = &huart1,
-};
-Uart_Instance_t Uart_HMI = {
-    .huart = &huart3,
 };
 
 /**
@@ -287,11 +283,6 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     Ring_Buffer_Put(&Uart_Debug.rx_buffer_instance, Uart_Debug.rx_data);
     HAL_UART_Receive_IT(Uart_Debug.huart, &Uart_Debug.rx_data, 1);
   }
-  else if (huart == Uart_HMI.huart)
-  {
-    Ring_Buffer_Put(&Uart_HMI.rx_buffer_instance, Uart_HMI.rx_data);
-    HAL_UART_Receive_IT(Uart_HMI.huart, &Uart_HMI.rx_data, 1);
-  }
 }
 
 /**
@@ -303,10 +294,6 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
   if (huart == Uart_Debug.huart)
   {
     Uart_TxCpltCallback(&Uart_Debug);
-  }
-  else if (huart == Uart_HMI.huart)
-  {
-    Uart_TxCpltCallback(&Uart_HMI);
   }
 }
 
@@ -326,9 +313,5 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
   if (huart->Instance == Uart_Debug.huart->Instance)
   {
     HAL_UART_Receive_IT(Uart_Debug.huart, &Uart_Debug.rx_data, 1);
-  }
-  else if (huart->Instance == Uart_HMI.huart->Instance)
-  {
-    HAL_UART_Receive_IT(Uart_HMI.huart, &Uart_HMI.rx_data, 1);
   }
 }

@@ -18,9 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include "dac.h"
 #include "dma.h"
-#include "tim.h"
 #include "usart.h"
 #include "gpio.h"
 
@@ -127,10 +125,6 @@ int main(void)
   MX_GPIO_Init();
   MX_DMA_Init();
   MX_USART1_UART_Init();
-  MX_DAC1_Init();
-  MX_TIM2_Init();
-  MX_TIM5_Init();
-  MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
   /* Debug 串口(USART1, PA9/PA10, 460800-8-N-1) */
   Uart_Init(&Uart_Debug);

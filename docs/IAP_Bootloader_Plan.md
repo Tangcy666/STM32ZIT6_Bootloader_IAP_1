@@ -917,3 +917,46 @@ rmdir MDK-ARM                                      # 关掉 Keil 后即可删除
 | App 在新位置编译 | `Test.axf` 0 Error 0 Warning |
 | 工程完整性 | 41 个文件项、`IROM(0x8020000-0x81FFFFF)`、`VECT_TAB_OFFSET=0x00020000` 均保持不变 |
 | git | 1658 个 rename，无编译产物混入 |
+
+---
+
+## 27. App 外设精简：从 .ioc 真正移除 DAC1 / TIM2 / TIM5 / USART3
+
+App 的 `.ioc` 里长期挂着 DAC1、TIM2、TIM5、USART3，但 `main.c` 里只用到 USART1。之前是靠手工删 `main.c` 里的 `MX_xxx_Init()` 来"隐藏"它们，CubeMX 每次 Generate 都会重新加回来。这次在 CubeMX 里正式关闭，彻底消除这个反复。
+
+### 依赖梳理（删除前必须确认）
+
+| 外设 | 依赖方 | 处理 |
+|---|---|---|
+| `USART3` | `uart.c` 的 `Uart_HMI` 实例 → `HMI.c` 调用 | 删除 `Uart_HMI`、`extern huart3`，并清掉三个 HAL 回调里的 HMI 分支 |
+| `TIM5` | `timer.c` 的 `Timer5_Start()` | 从工程移除 `timer.c` |
+| `DAC1` + `TIM2` | `DAC_DMA.c`（`hdac1`/`htim2` 波形表生成） | 从工程移除 `DAC_DMA.c` |
+| `HMI` | 仅被 `HMI.c` 内部使用，`HMI_Print` 无外部调用 | 从工程移除 `HMI.c` |
+
+`uart.c` 的三处 HAL 回调（`RxCplt`/`TxCplt`/`Error`）都写了 `else if (huart == Uart_HMI.huart)` 分支，只删实例定义不够，必须一并删除，否则编译报 `use of undeclared identifier 'Uart_HMI'`。
+
+### 结果
+
+| 指标 | 前 | 后 |
+|---|---|---|
+| Code | 49 168 B | **44 520 B**（−4.6 KB） |
+| RW-data | 1 240 B | **628 B** |
+| ZI-data | 13 288 B | **12 732 B** |
+| 工程文件项 | 41 | **34** |
+| `Mcu.IP` | 11 项 | **7 项**（CORTEX_M7/DMA/MEMORYMAP/NVIC/RCC/SYS/USART1） |
+
+CubeMX 同时删除了 `Core/Src/dac.c`、`Core/Src/tim.c`、`Core/Inc/dac.h`、`Core/Inc/tim.h`，`usart.c` 里也不再有 `huart3`。
+
+### 保留的磁盘文件
+
+`App/myCode/Hardware/DAC_DMA.c`、`timer.c`、`HMI.c` 三个文件仍留在磁盘（只是不再参与编译），便于日后需要时重新启用。若要彻底清理，直接删除这三个文件即可。
+
+### 验证
+
+| 项目 | 结果 |
+|---|---|
+| 编译 | 0 Error 0 Warning |
+| 自定义代码 | `boot_hdr_reserved`（KEIL 标记）、`AppBootCmd_Feed`、`Uart_Debug` 初始化均保留 |
+| 工程完整性 | 34 项、`IROM(0x8020000-0x81FFFFF)`、`VECT_TAB_OFFSET=0x00020000` 不变 |
+| IAP 下载 | 45 368 B / 2.6 s（擦 1.0 + 传 1.5 + 校验 0.2） |
+| 运行 | 回显 `CLEAN-PERIPH`，10 s 后仍正常 |
