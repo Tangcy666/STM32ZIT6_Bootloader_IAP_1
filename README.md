@@ -1,8 +1,13 @@
 # STM32H743 串口 IAP Bootloader
 
 基于 USART1 的 Bootloader + 上位机工具，支持现场升级、镜像校验、断电恢复、运行中切入升级模式。
-设计细节与实测数据见 [`docs/IAP_Bootloader_Plan.md`](docs/IAP_Bootloader_Plan.md)，
-接手前建议先读 [`CONTEXT.md`](CONTEXT.md)（含关键常量表与踩坑记录）。
+
+| 文档 | 内容 |
+|---|---|
+| 本页 | 怎么用：搭环境、烧录、升级、接入新工程 |
+| [`docs/PROTOCOL_REFERENCE.md`](docs/PROTOCOL_REFERENCE.md) | 协议与常量：分区、帧格式、命令字、分块参数、移植检查点 |
+| [`docs/PITFALLS.md`](docs/PITFALLS.md) | 踩坑记录：跳转、外设清理、CubeMX、传输、WPF 布局 |
+| [`docs/IAP_Bootloader_Plan.md`](docs/IAP_Bootloader_Plan.md) | 设计决策与全部实测数据 |
 
 **我要做什么？**
 
