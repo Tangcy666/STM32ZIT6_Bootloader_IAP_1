@@ -197,6 +197,8 @@
                             MinWidth="90" Margin="8,0,0,0" Click="OnEnterBoot" />
                     <Button x:Name="BtnReboot" Content="重启" Style="{StaticResource FlatButton}"
                             MinWidth="72" Margin="8,0,0,0" Click="OnReboot" />
+                    <Button x:Name="BtnBench" Content="测速…" Style="{StaticResource FlatButton}"
+                            MinWidth="80" Margin="8,0,0,0" Click="OnBench" />
                     <Button x:Name="BtnClearLog" Content="清空日志" Style="{StaticResource FlatButton}"
                             MinWidth="84" Margin="8,0,0,0" Click="OnClearLog" />
                 </StackPanel>

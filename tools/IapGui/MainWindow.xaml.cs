@@ -487,6 +487,51 @@ public partial class MainWindow : Window
 
     private void OnClearLog(object sender, RoutedEventArgs e) => TxtLog.Document.Blocks.Clear();
 
+    private void OnBench(object sender, RoutedEventArgs e)
+    {
+        if (_dev is null)
+        {
+            MessageBox.Show(this, "请先连接串口", "提示",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        // 设备可能正在运行 App，测速前先确保处于 Bootloader
+        try
+        {
+            _dev.Ping();
+        }
+        catch (IapException)
+        {
+            var r = MessageBox.Show(this,
+                "设备当前不在 Bootloader 模式。\n测速需要进入升级模式，是否现在切入？",
+                "确认", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+            if (r != MessageBoxResult.OK) return;
+
+            try
+            {
+                if (!_dev.EnterBoot(m => Log(m, BgOk)))
+                {
+                    ShowError("无法进入 Bootloader，请检查串口与波特率");
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                ShowError($"切入失败：{ex.Message}");
+                return;
+            }
+        }
+
+        var win = new BenchWindow(_dev) { Owner = this };
+        win.ShowDialog();
+
+        // 测速覆盖了 App 区，提示需要重新下载
+        Log("测速结束：App 区已被合成镜像覆盖，请重新下载真实固件。", BgWarn);
+        TxtPhase.Text = "测速结束，请重新下载真实固件";
+        TxtPhase.Foreground = BgWarn;
+    }
+
     private async Task RunAsync(string label, Func<string> action)
     {
         SetActionsEnabled(false);

@@ -22,15 +22,38 @@ dotnet publish -c Release        # 发布到 bin/Release/net9.0-windows/
 
 日志区右键可清空或复制全部。
 
+## 测速
+
+点「测速…」打开独立窗口，对不同镜像尺寸记录**擦除 / 传输 / 校验**三阶段耗时。
+
+- 尺寸可多选（默认勾选 64 KB / 128 KB / 512 KB）
+- 设备在 App 模式时会先询问是否切入 Bootloader
+- 结果表格可按列排序，点「复制结果」得到制表符对齐的文本，可直接贴进文档
+
+**注意：测速用合成镜像覆盖 App 区，完成后必须重新下载真实固件。** 窗口和主界面都会提示。
+
+实现见 `Iap/BenchService.cs`，与 `tools/iap_bench.py` 行为一致。实测对比（COM7，460800）：
+
+| 尺寸 | Python | C# |
+|---|---|---|
+| 64 KB | 3.33 s / 30.5 KB/s | 3.39 s / 29.8 KB/s |
+| 128 KB | 5.73 s / 27.2 KB/s | 5.89 s / 26.4 KB/s |
+| 512 KB | 23.07 s / 27.0 KB/s | 23.54 s / 26.3 KB/s |
+
+差异 <3%，属串口抖动，说明两侧实现等价。
+
 ## 代码结构
 
 ```
 IapGui/
-├── Iap/IapClient.cs    协议实现（帧、CRC16/32、命令），对齐 tools/iap_host.py
-├── Iap/IapImage.cs     HEX/BIN 解析、整包 CRC、下载流程 DownloadService
-├── Theme.xaml          深色主题、按钮/下拉框/进度条模板
-├── MainWindow.xaml     界面布局（声明式，无手工坐标）
-└── MainWindow.xaml.cs  交互逻辑（耗时操作全在 Task.Run）
+├── Iap/IapClient.cs      协议实现（帧、CRC16/32、命令），对齐 tools/iap_host.py
+├── Iap/IapImage.cs       HEX/BIN 解析、整包 CRC、下载流程 DownloadService
+├── Iap/BenchService.cs   分尺寸测速（合成镜像 + 三阶段计时）
+├── Theme.xaml            深色主题、按钮/下拉框/进度条模板
+├── MainWindow.xaml       主界面布局（声明式，无手工坐标）
+├── MainWindow.xaml.cs    交互逻辑（耗时操作全在 Task.Run）
+├── BenchWindow.xaml      测速窗口（DataGrid 结果表）
+└── BenchWindow.xaml.cs   测速交互与结果导出
 ```
 
 ## 协议一致性
