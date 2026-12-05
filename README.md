@@ -117,16 +117,26 @@ python tools/iap_host.py --port COM7 download App/MDK-ARM/Test/Test.hex --reboot
 
 ### 3.5 图形界面（推荐给不熟悉命令行的同事）
 
-```bash
-cd tools/IapGui
-dotnet run                      # 开发时直接跑
-# 或发布后
-dotnet publish -c Release
+**开箱即用**：直接运行 `tools/IapGui/dist/IapGui.exe`，无需编译。
+
+```
+tools/IapGui/dist/          已发布版本，共约 340 KB
+├── IapGui.exe              双击运行
+├── *.dll / *.json          依赖文件
+└── 使用说明.txt
 ```
 
-然后运行 `bin/Release/net9.0-windows/publish/IapGui.exe`。
+分发时把整个 `dist/` 目录拷给对方即可。
 
 **前提**：需安装 [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0)（一次性，约 60 MB）。
+
+需要改代码时：
+
+```bash
+cd tools/IapGui
+dotnet run        # 直接跑
+./publish.sh      # 重新生成 dist/
+```
 
 操作流程：
 

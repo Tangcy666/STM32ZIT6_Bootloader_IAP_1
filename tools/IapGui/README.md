@@ -2,16 +2,43 @@
 
 STM32H743 IAP 的图形客户端。**依赖框架发布**，需 .NET 9 Desktop Runtime。
 
-## 构建与运行
+## 直接用（推荐）
+
+`dist/` 目录里是**已发布的现成程序**，无需编译：
+
+```
+dist/
+├── IapGui.exe                 双击运行
+├── IapGui.dll
+├── IapGui.deps.json
+├── IapGui.runtimeconfig.json
+├── System.IO.Ports.dll
+└── 使用说明.txt
+```
+
+**前提**：目标机器装 [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0)（一次性，约 60 MB）。
+分发时把整个 `dist/` 拷过去即可，共约 340 KB。
+
+## 从源码构建
 
 ```bash
 cd tools/IapGui
 dotnet build                     # 调试
 dotnet run                       # 直接运行
-dotnet publish -c Release        # 发布到 bin/Release/net9.0-windows/
+./publish.sh                     # 重新生成 dist/（推荐）
 ```
 
-发布产物约 **1.8 MB**（含 System.IO.Ports），不含运行时。
+`publish.sh` 做了两件关键的事：
+
+1. `-r win-x64` —— 只带 Windows 原生库。不加这个参数会把 android/linux 的 `.so` 全拖进来，体积从 340 KB 涨到 900 KB；
+2. 删掉 `.pdb` 调试符号。
+
+手工等价命令：
+
+```bash
+dotnet publish -c Release -r win-x64 --self-contained false -o dist --nologo
+rm -f dist/*.pdb
+```
 
 ## 使用
 

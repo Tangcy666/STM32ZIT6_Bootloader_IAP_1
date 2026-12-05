@@ -39,3 +39,8 @@
 *.lib    binary
 *.uvoptx binary
 *.uvguix* binary
+
+# .NET 可执行与库（tools/IapGui/dist 里的分发产物）
+*.exe    binary
+*.dll    binary
+*.pdb    binary
