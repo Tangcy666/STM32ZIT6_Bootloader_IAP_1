@@ -76,6 +76,8 @@ result=OK
 三条都是实际踩过的：
 
 - **镜像路径用 `Border + TextBlock`，不要用 `TextBox`**：自定义 TextBox 模板下 `PART_ContentHost` 与 `Padding` 冲突，文字会垂直裁切；且 TextBox 不支持省略号，长路径会溢出。改用 `TextTrimming="CharacterEllipsis"`。
+- **该 Border 不要设固定 `Height`**：改为 `MinHeight` + `Padding`，否则字体或 DPI 变化时字顶会被切掉。
+- **渲染截图必须按系统 DPI**：`RenderTargetBitmap` 固定传 96 DPI 时，在 192 DPI（200% 缩放）的机器上渲染结果与实际显示不一致，会看不出高 DPI 下的裁切。应按 `CompositionTarget.TransformToDevice` 取真实 DPI。
 - **串口行用 `MinWidth` + 可压缩列**：窗口缩到 760 px 时先挤状态文字，不挤按钮，否则内容会跑出卡片右边界。
 - **卡片用 `Border` + `CornerRadius`，不用 `GroupBox`**：后者在深色主题下边框是系统灰，与整体不协调。
 

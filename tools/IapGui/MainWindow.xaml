@@ -129,15 +129,18 @@
                     <TextBlock Grid.Column="0" Text="镜像" Style="{StaticResource KeyText}"
                                Margin="0,0,8,0" />
                     <!-- 用 TextBlock 而不是 TextBox：长路径可省略号截断，
-                         且不会出现自定义 TextBox 模板下的垂直裁切 -->
+                         且不会出现自定义 TextBox 模板下的垂直裁切。
+                         不设固定 Height，交给内容 + Padding 自适应，避免字体变化时切字。 -->
                     <Border Grid.Column="1" Background="{StaticResource PanelAlt}"
                             BorderBrush="{StaticResource Border}" BorderThickness="1"
-                            CornerRadius="6" Height="32" Padding="10,0"
+                            CornerRadius="6" MinHeight="34" Padding="10,6"
+                            VerticalAlignment="Stretch"
                             ToolTip="{Binding Text, ElementName=TxtFile}">
                         <TextBlock x:Name="TxtFile" Text="拖入 .hex / .bin 或点击「浏览…」"
                                    Foreground="{StaticResource TextDim}"
                                    FontFamily="{StaticResource MonoFont}" FontSize="12.5"
                                    VerticalAlignment="Center"
+                                   LineHeight="18" LineStackingStrategy="BlockLineHeight"
                                    TextTrimming="CharacterEllipsis"
                                    TextWrapping="NoWrap" />
                     </Border>

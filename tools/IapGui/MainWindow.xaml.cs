@@ -123,17 +123,28 @@ public partial class MainWindow : Window
         {
             try
             {
-                int cw = (int)ActualWidth;
-                int ch = (int)ActualHeight;
+                // 必须按系统 DPI 渲染：固定 96 DPI 会让截图与实际显示不一致
+                // （本机为 192 DPI / 200% 缩放，96 DPI 渲染看不出高 DPI 下的裁切）
+                var source = PresentationSource.FromVisual(this);
+                double dpiX = 96, dpiY = 96;
+                if (source?.CompositionTarget is not null)
+                {
+                    dpiX = 96.0 * source.CompositionTarget.TransformToDevice.M11;
+                    dpiY = 96.0 * source.CompositionTarget.TransformToDevice.M22;
+                }
+
+                int cw = (int)Math.Ceiling(ActualWidth * dpiX / 96.0);
+                int ch = (int)Math.Ceiling(ActualHeight * dpiY / 96.0);
+
                 var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(
-                    cw, ch, 96, 96, PixelFormats.Pbgra32);
+                    cw, ch, dpiX, dpiY, PixelFormats.Pbgra32);
                 rtb.Render(this);
 
                 var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
                 encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
                 using var fs = File.Create(outPath);
                 encoder.Save(fs);
-                Log($"已渲染窗口截图：{outPath}（{cw}x{ch}）", BgDim);
+                Log($"已渲染截图：{outPath}（{cw}x{ch} @ {dpiX:F0} DPI）", BgDim);
             }
             catch (Exception ex)
             {
