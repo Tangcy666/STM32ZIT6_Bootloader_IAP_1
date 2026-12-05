@@ -25,6 +25,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "uart.h"
+#include "app_bootcmd.h"
 
 /* USER CODE END Includes */
 
@@ -148,6 +149,9 @@ int main(void)
       }
       echo_len = Uart_Read(&Uart_Debug, echo_buf, echo_len);
       Uart_Send_Data(&Uart_Debug, echo_buf, echo_len);
+
+      /* 监听"进入 Bootloader"命令：命中则写标志并软复位，不返回 */
+      AppBootCmd_Feed(echo_buf, echo_len);
     }
 
     /* USER CODE END WHILE */

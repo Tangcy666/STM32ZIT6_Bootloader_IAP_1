@@ -136,6 +136,7 @@ IDLE ──BEGIN{len,crc32}──► ERASING(ceil(len/128K) 扇区) ──READY�
 | 0x13 | ABORT | — | 清状态，镜像头保持无效 |
 | 0x20 | READ | addr(4) + len(2) | 回读数据（联机校验） |
 | 0x30 | REBOOT | — | 无应答，复位 |
+| 0x40 | ENTER_BOOT | — | 由 **App 侧**监听：写请求标志后软复位，BL 驻留升级模式 |
 
 ### 4.3 时序
 
@@ -421,3 +422,41 @@ VECT_TAB_OFFSET=0x00020000,USER_VECT_TAB_ADDRESS
 ### 坑位 4：进入升级模式的时间窗
 
 窗口 `BOOT_WINDOW_MS = 800`，主机必须在**复位后 800 ms 内**发出合法帧才能驻留 Boot。实测做法：上位机先占住串口并以 20 ms 间隔连发 `PING`，再触发复位（例如下载器烧录 BL 或 `AIRCR.SYSRESETREQ`），捕获窗口只需约 30 ms。
+
+---
+
+## 14. App 运行中进入升级模式（已实现并验证）
+
+### 机制
+
+```
+上位机 --CMD 0x40--> App 监听器 --写标志--> DTCM --NVIC_SystemReset--> BL 读标志 --> 驻留 IAP
+```
+
+| 角色 | 位置 | 行为 |
+|---|---|---|
+| 标志地址 | `0x2001FFF0`（DTCM 顶部 4 B） | TCM 不经过 Cache，且软复位后内容保留 |
+| 魔数 | `0xB00710AD` | 与 `BOOT_REQ_MAGIC` 一致 |
+| App | `Core/Src/app_bootcmd.c` | 在回显路径上顺带解析帧，命中 `0x40` 则写标志、`HAL_Delay(10)`、`NVIC_SystemReset()` |
+| BL | `BL/Core/Src/main.c` | 启动时读取标志，命中则清零并置 `stay_in_boot = 1`，跳过 800 ms 窗口与跳转 |
+
+App 侧只解析"无负载 + `CMD=0x40` + CRC16 正确"的帧，其余字节忽略，不影响既有回显功能。
+
+### 为什么用 DTCM 而不是普通 RAM
+
+首版把标志放在 AXI SRAM `0x2407FFF0`，用调试器写入后 BL 读不到：AXI SRAM 是 cacheable，调试器经 AHB-AP 写入只更新了 SRAM，D-Cache 里仍是旧值，BL 走缓存读到 0。改到 DTCM（`0x2001FFF0`）后即稳定生效——TCM 不参与 Cache，且同样跨软复位保留。
+
+### 验证记录
+
+| 步骤 | 结果 |
+|---|---|
+| App 运行中发送 `CMD 0x40` | 立即软复位 |
+| BL 启动读标志 | 驻留升级模式（不再跳 App） |
+| `PING` | `BL version 1.0 tag=BL` |
+| `REBOOT` 后 | App 恢复运行（回显 `BACK-TO-APP` 正常） |
+
+### 上位机命令
+
+```bash
+python tools/iap_host.py --port COM3 enter-boot
+```

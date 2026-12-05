@@ -29,6 +29,7 @@ CMD_END = 0x12
 CMD_ABORT = 0x13
 CMD_READ = 0x20
 CMD_REBOOT = 0x30
+CMD_ENTER_BOOT = 0x40
 
 APP_BASE = 0x08020000
 APP_MAX_SIZE = 15 * 0x20000
@@ -227,6 +228,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ping")
     sub.add_parser("info")
+    sub.add_parser("enter-boot")
     p_dl = sub.add_parser("download")
     p_dl.add_argument("file")
     p_dl.add_argument("--reboot", action="store_true")
@@ -242,6 +244,18 @@ def main():
         elif args.cmd == "info":
             for k, v in dev.info().items():
                 print(f"{k:5s} = 0x{v:08X}" if k != "valid" else f"{k:5s} = {v}")
+        elif args.cmd == "enter-boot":
+            dev._send(CMD_ENTER_BOOT, b"")
+            time.sleep(0.8)                      # App 收到后软复位，BL 驻留
+            for _ in range(6):
+                try:
+                    print("entered bootloader:", dev.ping())
+                    break
+                except RuntimeError:
+                    time.sleep(0.2)
+            else:
+                print("no response after enter-boot")
+
         elif args.cmd == "download":
             img = load_image(args.file)
             download(dev, img)

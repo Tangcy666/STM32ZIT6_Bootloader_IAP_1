@@ -42,6 +42,10 @@
 /* 升级模式 LED 闪烁半周期 */
 #define IAP_LED_PERIOD_MS   500U
 
+/* App 请求进入升级模式时写入的标志（软复位后 SRAM 保留） */
+#define BOOT_REQ_ADDR       0x2001FFF0U
+#define BOOT_REQ_MAGIC      0xB00710ADU
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -119,6 +123,13 @@ int main(void)
   boot_tick    = HAL_GetTick();
   led_tick     = boot_tick;
   stay_in_boot = 0U;
+
+  /* App 通过 CMD_ENTER_BOOT 请求进入升级：消费标志后直接驻留，不再尝试跳转 */
+  if (*(volatile uint32_t *)BOOT_REQ_ADDR == BOOT_REQ_MAGIC)
+  {
+    *(volatile uint32_t *)BOOT_REQ_ADDR = 0U;
+    stay_in_boot = 1U;
+  }
 
   /* 启动窗口：期间收到任何合法帧即留在 Boot 升级模式，否则超时后跳 App */
   while (stay_in_boot == 0U)
