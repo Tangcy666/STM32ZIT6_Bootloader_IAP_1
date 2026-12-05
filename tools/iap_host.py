@@ -195,7 +195,19 @@ def crc_with_blank_header(img: bytes) -> int:
     return crc32_ieee(bytes(buf))
 
 
-def download(dev: BL, img: bytes):
+def download(dev: BL, img: bytes, progress=None):
+    """下载镜像。progress(dict) 可选，用于 GUI 显示进度。
+
+    progress 回调收到的字段：
+      phase : "erase" | "transfer" | "verify" | "done"
+      done / total : 字节数（transfer 阶段）
+      elapsed      : 当前阶段耗时
+      message      : 可读描述
+    """
+    def emit(**kw):
+        if progress:
+            progress(kw)
+
     total = len(img)
     if total > APP_MAX_SIZE:
         raise SystemExit(f"镜像 {total} 字节超过上限 {APP_MAX_SIZE}")
@@ -203,9 +215,14 @@ def download(dev: BL, img: bytes):
     sectors = max(1, (total + 0x1FFFF) // 0x20000)
 
     print(f"image {total} B, crc32=0x{crc:08X}, erase {sectors} sector(s)")
+    emit(phase="erase", done=0, total=total, elapsed=0.0,
+         message=f"擦除 {sectors} 个扇区…")
     t0 = time.time()
     done = dev.begin(total, crc, sectors)
-    print(f"erase done: {done} sector(s), {time.time() - t0:.1f}s")
+    erase_s = time.time() - t0
+    print(f"erase done: {done} sector(s), {erase_s:.1f}s")
+    emit(phase="erase", done=0, total=total, elapsed=erase_s,
+         message=f"擦除完成（{erase_s:.1f}s）")
 
     off = 0
     t1 = time.time()
@@ -216,11 +233,20 @@ def download(dev: BL, img: bytes):
         if off % (BLOCK // 4) == 0 or off == total:
             pct = off * 100 // total
             print(f"  {off}/{total} B ({pct}%)", end="\r")
+            emit(phase="transfer", done=off, total=total,
+                 elapsed=time.time() - t1, message=f"传输 {pct}%")
     print()
     t2 = time.time()
+    transfer_s = t2 - t1
+    emit(phase="verify", done=total, total=total, elapsed=transfer_s,
+         message="校验整包 CRC32 并写入镜像头…")
     dev.end(crc)
     t3 = time.time()
-    print(f"transfer {t2 - t1:.1f}s, verify+header {t3 - t2:.1f}s, total {t3 - t0:.1f}s")
+    print(f"transfer {transfer_s:.1f}s, verify+header {t3 - t2:.1f}s, total {t3 - t0:.1f}s")
+    emit(phase="done", done=total, total=total, elapsed=t3 - t0,
+         message=f"完成：传输 {transfer_s:.1f}s，校验 {t3 - t2:.1f}s，合计 {t3 - t0:.1f}s")
+    return {"total": total, "crc": crc, "erase": erase_s,
+            "transfer": transfer_s, "verify": t3 - t2, "elapsed": t3 - t0}
 
 
 def main():
