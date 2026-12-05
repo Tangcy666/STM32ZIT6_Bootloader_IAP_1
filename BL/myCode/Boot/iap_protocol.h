@@ -13,8 +13,8 @@
 #define IAP_FRAME_HEAD0     0xAAU
 #define IAP_FRAME_HEAD1     0x55U
 
-#define IAP_PAYLOAD_MAX     1028U       /* offset(4) + 数据(≤1024) */
-#define IAP_DATA_MAX        1024U
+#define IAP_PAYLOAD_MAX     2052U       /* offset(4) + 数据(≤2048) */
+#define IAP_DATA_MAX        2048U
 #define IAP_BLOCK_SIZE      131072U     /* 128 KB，与擦除扇区等大 */
 
 /* 命令字 */
