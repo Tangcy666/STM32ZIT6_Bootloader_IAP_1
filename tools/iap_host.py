@@ -61,7 +61,7 @@ def crc32_ieee(data: bytes, crc: int = 0xFFFFFFFF) -> int:
 
 class BL:
     def __init__(self, port: str = None, baud: int = 460800, ser=None):
-        self.ser = ser if ser is not None else serial.Serial(port, baud, timeout=0.05)
+        self.ser = ser if ser is not None else serial.Serial(port, baud, timeout=0.005)
         self.seq = 1
 
     def close(self):
@@ -80,7 +80,9 @@ class BL:
         deadline = time.time() + timeout
         buf = bytearray()
         while time.time() < deadline:
-            chunk = self.ser.read(256)
+            # 只读当前已到达的字节：read(N) 会等满 N 字节或超时，会白等一个 timeout
+            pending = self.ser.in_waiting
+            chunk = self.ser.read(pending) if pending else self.ser.read(1)
             if chunk:
                 buf.extend(chunk)
                 while len(buf) >= 7:

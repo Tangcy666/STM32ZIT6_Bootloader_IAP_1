@@ -33,14 +33,22 @@ def make_image(size: int) -> bytes:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", default="COM3")
+    ap.add_argument("--sizes", default="", help="逗号分隔的 KB 尺寸，留空则测全部")
     args = ap.parse_args()
+
+    sizes = SIZES
+    if args.sizes:
+        want = {int(x) * 1024 for x in args.sizes.split(",") if x.strip()}
+        sizes = [(s, l) for s, l in SIZES if s in want]
+        if not sizes:
+            raise SystemExit("指定的尺寸不在预设列表中")
 
     dev = iap.BL(args.port)
     rows = []
     try:
         print(dev.ping())
         print(f"{'size':<14}{'sec':>4}{'erase':>9}{'transfer':>10}{'verify':>8}{'total':>9}{'KB/s':>9}")
-        for size, label in SIZES:
+        for size, label in sizes:
             img = make_image(size)
             crc = iap.crc32_ieee(img)
             sectors = max(1, (size + 0x1FFFF) // 0x20000)
