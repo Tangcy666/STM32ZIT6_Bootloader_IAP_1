@@ -1,0 +1,346 @@
+using System.IO.Ports;
+
+namespace IapGui.Iap;
+
+/// <summary>
+/// 协议常量。**必须与 tools/iap_host.py 保持一致**：
+/// 帧格式 AA 55 | SEQ(2,LE) | CMD(1) | LEN(2,LE) | PAYLOAD | CRC16(2,LE)，
+/// CRC16-CCITT-FALSE 覆盖 SEQ..PAYLOAD。
+/// 改动协议时两个客户端都要改，否则会出现"GUI 能下、脚本不能下"的分裂。
+/// </summary>
+public static class IapProtocol
+{
+    public const byte Head0 = 0xAA;
+    public const byte Head1 = 0x55;
+    public const byte RspFlag = 0x80;
+
+    public const byte CmdPing = 0x01;
+    public const byte CmdInfo = 0x02;
+    public const byte CmdBegin = 0x10;
+    public const byte CmdData = 0x11;
+    public const byte CmdEnd = 0x12;
+    public const byte CmdAbort = 0x13;
+    public const byte CmdRead = 0x20;
+    public const byte CmdReboot = 0x30;
+    public const byte CmdEnterBoot = 0x40;
+
+    public const uint AppBase = 0x08020000;
+    public const int AppMaxSize = 15 * 0x20000;
+    public const int HdrOffset = 0x400;
+    public const int HdrSize = 32;
+
+    /// <summary>每帧数据长度，对应固件 IAP_DATA_MAX=2048（帧总载 2052）。</summary>
+    public const int Chunk = 2048;
+
+    /// <summary>编程块，与擦除扇区等大；也是块边界对齐的单位。</summary>
+    public const int Block = 0x20000;
+
+    /// <summary>ACK 超时，需覆盖 128 KB 块编程（约 410-820 ms）。</summary>
+    public const int AckTimeoutMs = 1500;
+    public const double BeginTimeoutPerSector = 3.0;
+    public const int Retry = 3;
+
+    /// <summary>CRC16-CCITT-FALSE（多项式 0x1021，初值 0xFFFF）。</summary>
+    public static ushort Crc16(ReadOnlySpan<byte> data)
+    {
+        ushort crc = 0xFFFF;
+        foreach (byte b in data)
+        {
+            crc ^= (ushort)(b << 8);
+            for (int i = 0; i < 8; i++)
+            {
+                crc = (crc & 0x8000) != 0
+                    ? (ushort)((crc << 1) ^ 0x1021)
+                    : (ushort)(crc << 1);
+            }
+        }
+        return crc;
+    }
+
+    /// <summary>CRC32-IEEE（反射多项式 0xEDB88320）。</summary>
+    public static uint Crc32(ReadOnlySpan<byte> data)
+    {
+        uint crc = 0xFFFFFFFF;
+        foreach (byte b in data)
+        {
+            crc ^= b;
+            for (int i = 0; i < 8; i++)
+            {
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+            }
+        }
+        return ~crc;
+    }
+}
+
+public sealed class IapException : Exception
+{
+    public IapException(string message) : base(message) { }
+}
+
+public sealed class DeviceInfo
+{
+    public uint Base { get; init; }
+    public uint Max { get; init; }
+    public uint Length { get; init; }
+    public uint Valid { get; init; }
+    public bool IsValid => Valid != 0;
+}
+
+/// <summary>
+/// 串口 IAP 客户端。串口读写全部异步，绝不在 UI 线程阻塞。
+/// </summary>
+public sealed class IapClient : IDisposable
+{
+    private readonly SerialPort _port;
+    private ushort _seq = 1;
+    private readonly byte[] _rx = new byte[64 * 1024];
+    private int _rxLen;
+
+    public string PortName { get; }
+    public int BaudRate { get; }
+    public bool IsOpen => _port.IsOpen;
+
+    public IapClient(string portName, int baudRate)
+    {
+        PortName = portName;
+        BaudRate = baudRate;
+        _port = new SerialPort(portName, baudRate, Parity.None, 8, StopBits.One)
+        {
+            ReadTimeout = 50,
+            WriteTimeout = 1000,
+            DtrEnable = false,
+            RtsEnable = false,
+        };
+        _port.Open();
+        _port.DiscardInBuffer();
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (_port.IsOpen) _port.Close();
+        }
+        catch { /* 关闭失败不影响退出 */ }
+        _port.Dispose();
+    }
+
+    // ---------------------------------------------------------------- 帧收发
+
+    private ushort SendFrame(byte cmd, ReadOnlySpan<byte> payload)
+    {
+        ushort seq = _seq;
+        _seq = (ushort)((_seq + 1) & 0xFFFF);
+
+        int total = 2 + 5 + payload.Length + 2;
+        byte[] frame = new byte[total];
+        frame[0] = IapProtocol.Head0;
+        frame[1] = IapProtocol.Head1;
+        frame[2] = (byte)(seq & 0xFF);
+        frame[3] = (byte)(seq >> 8);
+        frame[4] = cmd;
+        frame[5] = (byte)(payload.Length & 0xFF);
+        frame[6] = (byte)(payload.Length >> 8);
+        payload.CopyTo(frame.AsSpan(7));
+
+        ushort crc = IapProtocol.Crc16(frame.AsSpan(2, 5 + payload.Length));
+        frame[total - 2] = (byte)(crc & 0xFF);
+        frame[total - 1] = (byte)(crc >> 8);
+
+        _port.DiscardInBuffer();
+        _rxLen = 0;
+        _port.Write(frame, 0, total);
+        return seq;
+    }
+
+    /// <summary>按需读取，返回一帧（seq, cmd, payload）；超时返回 null。</summary>
+    private (ushort Seq, byte Cmd, byte[] Payload)? ReadFrame(int timeoutMs, CancellationToken ct)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (Environment.TickCount64 < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            // 关键：先读"当前已到达"的字节。若用 Read(buf, 0, N) 等满 N 字节，
+            // 每帧都要白等一个 ReadTimeout（Python 版实测差 3 倍）。
+            int avail = _port.BytesToRead;
+            if (avail > 0)
+            {
+                if (_rxLen + avail > _rx.Length) _rxLen = 0;   // 溢出保护
+                int n = _port.Read(_rx, _rxLen, Math.Min(avail, _rx.Length - _rxLen));
+                _rxLen += n;
+
+                if (TryExtract(out var frame)) return frame;
+            }
+            else
+            {
+                Thread.Sleep(2);
+            }
+        }
+        return null;
+    }
+
+    private bool TryExtract(out (ushort Seq, byte Cmd, byte[] Payload) result)
+    {
+        result = default;
+        while (_rxLen >= 7)
+        {
+            // 找帧头
+            if (_rx[0] != IapProtocol.Head0 || _rx[1] != IapProtocol.Head1)
+            {
+                int shift = 1;
+                while (shift < _rxLen &&
+                       !(_rx[shift] == IapProtocol.Head0 &&
+                         shift + 1 < _rxLen && _rx[shift + 1] == IapProtocol.Head1))
+                {
+                    shift++;
+                }
+                Buffer.BlockCopy(_rx, shift, _rx, 0, _rxLen - shift);
+                _rxLen -= shift;
+                continue;
+            }
+
+            int len = _rx[5] | (_rx[6] << 8);
+            int total = 2 + 5 + len + 2;
+            if (_rxLen < total) return false;      // 等更多数据
+
+            ushort crcRx = (ushort)(_rx[7 + len] | (_rx[8 + len] << 8));
+            ushort crcCalc = IapProtocol.Crc16(_rx.AsSpan(2, 5 + len));
+
+            ushort seq = (ushort)(_rx[2] | (_rx[3] << 8));
+            byte cmd = _rx[4];
+            byte[] payload = new byte[len];
+            Buffer.BlockCopy(_rx, 7, payload, 0, len);
+
+            Buffer.BlockCopy(_rx, total, _rx, 0, _rxLen - total);
+            _rxLen -= total;
+
+            if (crcCalc != crcRx) continue;        // 校验失败，丢弃继续找
+            result = (seq, cmd, payload);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>发命令并等应答；NAK 抛 IapException。</summary>
+    public byte[] Request(byte cmd, byte[]? payload = null, int timeoutMs = IapProtocol.AckTimeoutMs,
+                          CancellationToken ct = default)
+    {
+        payload ??= Array.Empty<byte>();
+        string lastErr = "timeout";
+
+        for (int attempt = 0; attempt < IapProtocol.Retry; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            ushort seq = SendFrame(cmd, payload);
+            var got = ReadFrame(timeoutMs, ct);
+
+            if (got is null) { lastErr = "无响应"; continue; }
+            var (rseq, rcmd, rpl) = got.Value;
+
+            if (rseq != seq || rcmd != (byte)(cmd | IapProtocol.RspFlag))
+            {
+                lastErr = $"帧不匹配 seq={rseq} cmd=0x{rcmd:X2}";
+                continue;
+            }
+
+            // NAK：长度 5 且首字节 0x01（PING/INFO 除外，它们的正常应答也可能以 0x01 开头）
+            if (rpl.Length == 5 && rpl[0] == 0x01 && cmd != IapProtocol.CmdPing && cmd != IapProtocol.CmdInfo)
+            {
+                uint extra = BitConverter.ToUInt32(rpl, 1);
+                throw new IapException($"NAK err=0x{rpl[0]:X2} extra=0x{extra:X8}");
+            }
+            return rpl;
+        }
+        throw new IapException($"命令 0x{cmd:X2} 失败：{lastErr}");
+    }
+
+    // ---------------------------------------------------------------- 命令
+
+    public string Ping()
+    {
+        byte[] pl = Request(IapProtocol.CmdPing);
+        int ver = (pl[0] << 8) | pl[1];
+        string tag = System.Text.Encoding.ASCII.GetString(pl, 2, 2);
+        return $"BL version {ver >> 8}.{ver & 0xFF} tag={tag}";
+    }
+
+    public DeviceInfo Info()
+    {
+        byte[] pl = Request(IapProtocol.CmdInfo);
+        return new DeviceInfo
+        {
+            Base = BitConverter.ToUInt32(pl, 0),
+            Max = BitConverter.ToUInt32(pl, 4),
+            Length = BitConverter.ToUInt32(pl, 8),
+            Valid = BitConverter.ToUInt32(pl, 12),
+        };
+    }
+
+    public uint Begin(uint total, uint crc, int sectors, CancellationToken ct)
+    {
+        var payload = new byte[8];
+        BitConverter.GetBytes(total).CopyTo(payload, 0);
+        BitConverter.GetBytes(crc).CopyTo(payload, 4);
+        int timeout = (int)(5000 + sectors * IapProtocol.BeginTimeoutPerSector * 1000);
+        byte[] pl = Request(IapProtocol.CmdBegin, payload, timeout, ct);
+        return BitConverter.ToUInt32(pl, 0);
+    }
+
+    public uint Data(uint offset, ReadOnlySpan<byte> chunk, CancellationToken ct)
+    {
+        byte[] payload = new byte[4 + chunk.Length];
+        BitConverter.GetBytes(offset).CopyTo(payload, 0);
+        chunk.CopyTo(payload.AsSpan(4));
+        byte[] pl = Request(IapProtocol.CmdData, payload, IapProtocol.AckTimeoutMs, ct);
+        return BitConverter.ToUInt32(pl, 0);
+    }
+
+    public void End(uint crc, CancellationToken ct)
+    {
+        byte[] payload = new byte[4];
+        BitConverter.GetBytes(crc).CopyTo(payload, 0);
+        Request(IapProtocol.CmdEnd, payload, 10000, ct);
+    }
+
+    public byte[] Read(uint addr, ushort len)
+    {
+        byte[] payload = new byte[6];
+        BitConverter.GetBytes(addr).CopyTo(payload, 0);
+        BitConverter.GetBytes(len).CopyTo(payload, 4);
+        return Request(IapProtocol.CmdRead, payload);
+    }
+
+    /// <summary>重启命令无应答，发完即返回。</summary>
+    public void Reboot()
+    {
+        SendFrame(IapProtocol.CmdReboot, ReadOnlySpan<byte>.Empty);
+        Thread.Sleep(200);
+    }
+
+    /// <summary>请求 App 切到 Bootloader（无应答），随后轮询 PING 确认。</summary>
+    public bool EnterBoot(Action<string>? log = null, CancellationToken ct = default)
+    {
+        SendFrame(IapProtocol.CmdEnterBoot, ReadOnlySpan<byte>.Empty);
+        Thread.Sleep(900);
+        for (int i = 0; i < 8; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                string ver = Ping();
+                log?.Invoke($"已进入 Bootloader: {ver}");
+                return true;
+            }
+            catch (IapException)
+            {
+                Thread.Sleep(250);
+            }
+        }
+        return false;
+    }
+
+    public static string[] ListPorts() =>
+        SerialPort.GetPortNames().OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray();
+}
