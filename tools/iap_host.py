@@ -231,6 +231,7 @@ def main():
     sub.add_parser("ping")
     sub.add_parser("info")
     sub.add_parser("enter-boot")
+    sub.add_parser("reboot")
     p_dl = sub.add_parser("download")
     p_dl.add_argument("file")
     p_dl.add_argument("--reboot", action="store_true")
@@ -264,6 +265,10 @@ def main():
             if args.reboot:
                 dev.reboot()
                 print("reboot sent")
+        elif args.cmd == "reboot":
+            dev.reboot()
+            print("reboot sent")
+
         elif args.cmd == "read":
             addr = int(args.addr, 0)
             _, pl = dev.request(CMD_READ, struct.pack("<IH", addr, args.len))
