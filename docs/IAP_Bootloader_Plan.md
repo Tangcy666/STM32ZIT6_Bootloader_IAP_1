@@ -792,3 +792,45 @@ CHUNK = 2048
 - 单帧重传代价从 1 KB 升到 2 KB；
 - 暂存余量从 8× 降到 4×，仍安全；若继续加大到 4 KB 帧，应把 `IAP_RX_STAGE_SIZE` 提到 16 KB；
 - 有线链路上收益很小（RTT≈0，瓶颈是波特率），2 KB 帧的传输时间实测 0.9 s / 46 KB ≈ 51 KB/s，已接近 460800 的理论上限 45 KB/s（含协议开销）。
+
+---
+
+## 24. BL 去 DMA：`.ioc` 与生成代码同步清理
+
+BL 的接收早已改为 RXNE 中断 + 8 KB 环形缓冲，但 `BL.ioc` 里仍配着 `USART1_TX`/`USART1_RX` 两条 DMA 请求，`Core/Src/dma.c`、`usart.c` 里的 `hdma_usart1_*` 也还在。只要有人用 CubeMX 重新生成，DMA 初始化就会被灌回来，与"中断接收"的实现相互矛盾。
+
+### 清理清单
+
+| 对象 | 处理 |
+|---|---|
+| `BL.ioc` | 删除全部 `Dma.*` 行（41 行）与 `NVIC.DMA1_Stream0/1_IRQn` |
+| `Core/Src/dma.c`、`Core/Inc/dma.h` | 删除文件 |
+| `Core/Src/main.c` | 去掉 `#include "dma.h"`、`MX_DMA_Init()` 调用与原型 |
+| `Core/Src/usart.c` | 去掉 `hdma_usart1_tx/rx` 定义与 `MspInit` 中的 DMA 初始化、`__HAL_LINKDMA` |
+| `Core/Inc/usart.h` | 去掉两个 `extern DMA_HandleTypeDef` |
+| `Core/Src/stm32h7xx_it.c` | 删除 `DMA1_Stream0/1_IRQHandler` 与 extern |
+| `MDK-ARM/BL.uvprojx` | 移除 `dma.c` 的文件项 |
+
+保留 `stm32h7xx_hal_dma.c`（HAL 库文件，UART 驱动编译期依赖），它只是不再被调用。
+
+### 效果
+
+| 指标 | 去 DMA 前 | 去 DMA 后 |
+|---|---|---|
+| Code | 50 342 B | **42 862 B**（−7.5 KB） |
+| ZI | 154 224 B | 153 968 B |
+
+代码变小是因为不再链接 `HAL_DMA_Init/Start/Abort` 等一整套函数。
+
+### 回归（无线 ESP8266 / COM7，2 KB 帧）
+
+| 步骤 | 结果 |
+|---|---|
+| 烧 BL → 复位 | App 正常启动，回显 `NO-DMA` |
+| `enter-boot` | `BL version 1.0 tag=BL` |
+| 下载 46 352 B | 擦 1.0 s + 传输 1.7 s + 校验 0.2 s = 2.8 s |
+| 重启 | App 回显 `POST-NODMA` |
+
+### 注意
+
+`App` 工程仍有 DMA（`USART1_TX`、`DAC1_CH1`、`USART3_TX`），且 `MyCode/Hardware/uart.c` 确实调用了 `HAL_UART_Transmit_DMA`，属正常使用，未做改动。判断标准是"代码里是否真的调用了 DMA API"，而不是"`.ioc` 里有没有配"。
