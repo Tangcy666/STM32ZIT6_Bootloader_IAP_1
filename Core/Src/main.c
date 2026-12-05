@@ -18,20 +18,13 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include "dac.h"
 #include "dma.h"
-#include "tim.h"
 #include "usart.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "uart.h"
-#include "logging.h"
-// #include "DAC_DMA.h"
-// #include "AD9959.h"
-#include "timer.h"
-#include "HMI.h"
 
 /* USER CODE END Includes */
 
@@ -42,6 +35,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+/* LED 闪烁半周期，单位 ms */
+#define LED_BLINK_DELAY_MS    500U
 
 /* USER CODE END PD */
 
@@ -53,7 +48,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-uint8_t rx_data[64];
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -110,53 +105,20 @@ int main(void)
   MX_GPIO_Init();
   MX_DMA_Init();
   MX_USART1_UART_Init();
-  MX_DAC1_Init();
-  MX_TIM2_Init();
-  MX_TIM5_Init();
-  MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
+  /* Debug 串口(USART1, PA9/PA10, 460800-8-N-1) */
   Uart_Init(&Uart_Debug);
   Uart_Start_Receive(&Uart_Debug);
-  Uart_Init(&Uart_HMI);
-  Uart_Start_Receive(&Uart_HMI);
+  Uart_Send_String(&Uart_Debug, "\r\n[BOOT] Debug UART ready.\r\n");
 
-  HAL_Delay(100);
-  // AD9959_Init();
-  // HAL_Delay(1);
-
-  // AD9959_Set_Fre(CH0, 1000);
-  // AD9959_Set_Phase(CH0, 0);
-  // AD9959_Set_Amp(CH0, 100);
-  // AD9959_Set_Fre(CH1, 1000);
-  // AD9959_Set_Phase(CH1, 0);
-  // AD9959_Set_Amp(CH1, 100);
-  // AD9959_Set_Fre(CH2, 1000);
-  // AD9959_Set_Phase(CH2, 8191);
-  // AD9959_Set_Amp(CH2, 100);
-  // AD9959_Set_Fre(CH3, 1000);
-  // AD9959_Set_Phase(CH3, 8191);
-  // AD9959_Set_Amp(CH3, 100);
-
-  // AD9959_IO_Update();
-
-  LOG_INFO("System Init...");
-  LOG_INFO("System Init Done");
-
-  // DAC_DMA_Init();
-  // DAC_DMA_Start();
-  Timer5_Start();
-  HMI_SendString(&HMI_TXT, "Hello World!");
-  uint32_t count = 0;
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    count++;
-
-    HAL_Delay(1000);
-    HMI_Print(&HMI_TXT, "Count: %d", count);
+    HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+    HAL_Delay(LED_BLINK_DELAY_MS);
 
     /* USER CODE END WHILE */
 
