@@ -27,6 +27,7 @@
 #include "boot.h"
 #include "iap_protocol.h"
 #include "iap_uart.h"
+#include "boot_led.h"
 
 /* USER CODE END Includes */
 
@@ -39,9 +40,6 @@
 /* USER CODE BEGIN PD */
 /* 启动窗口：上电后等待主机发起升级的时间，超时且有有效镜像则直接跳 App */
 #define BOOT_WINDOW_MS      800U
-/* 升级模式 LED 闪烁半周期：BL 模式全程快闪（窗口期与待机一致） */
-#define IAP_LED_PERIOD_MS   100U
-
 /* App 请求进入升级模式时写入的标志（软复位后 SRAM 保留） */
 #define BOOT_REQ_ADDR       0x2001FFF0U
 #define BOOT_REQ_MAGIC      0xB00710ADU
@@ -80,7 +78,6 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
   uint32_t boot_tick;
-  uint32_t led_tick;
   uint8_t  stay_in_boot;
 
   /* USER CODE END 1 */
@@ -119,9 +116,9 @@ int main(void)
   /* USER CODE BEGIN 2 */
   Iap_Protocol_Init();
   Iap_Uart_Start();
+  Boot_Led_Init();
 
   boot_tick    = HAL_GetTick();
-  led_tick     = boot_tick;
   stay_in_boot = 0U;
 
   /* App 通过 CMD_ENTER_BOOT 请求进入升级：消费标志后直接驻留，不再尝试跳转 */
@@ -135,12 +132,7 @@ int main(void)
   while (stay_in_boot == 0U)
   {
     Iap_Protocol_Poll();
-
-    if ((HAL_GetTick() - led_tick) >= IAP_LED_PERIOD_MS)
-    {
-      led_tick += IAP_LED_PERIOD_MS;
-      HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);   /* 快闪：等待升级窗口 */
-    }
+    Boot_Led_Poll();
 
     if (Iap_Protocol_HasActivity())
     {
@@ -156,7 +148,6 @@ int main(void)
     }
   }
 
-  led_tick = HAL_GetTick();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -164,12 +155,7 @@ int main(void)
   while (1)
   {
     Iap_Protocol_Poll();
-
-    if ((HAL_GetTick() - led_tick) >= IAP_LED_PERIOD_MS)
-    {
-      led_tick += IAP_LED_PERIOD_MS;
-      HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);   /* 慢闪：升级模式待机 */
-    }
+    Boot_Led_Poll();
 
     /* USER CODE END WHILE */
 

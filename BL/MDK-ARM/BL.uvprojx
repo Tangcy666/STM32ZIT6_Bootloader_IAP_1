@@ -759,6 +759,11 @@
               <FilePath>../myCode/Boot/iap_uart.c</FilePath>
             </File>
             <File>
+              <FileName>boot_led.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../myCode/Boot/boot_led.c</FilePath>
+            </File>
+            <File>
               <FileName>iap_protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>../myCode/Boot/iap_protocol.c</FilePath>

@@ -8,6 +8,7 @@
 #include "iap_flash.h"
 #include "iap_image.h"
 #include "iap_uart.h"
+#include "boot_led.h"
 #include "main.h"
 #include <string.h>
 
@@ -148,11 +149,14 @@ static void handle_begin(uint16_t seq, const uint8_t *pl, uint16_t len)
     }
 
     sectors = Iap_Flash_SectorsForLen(total);
+    Boot_Led_Set(BOOT_LED_BUSY);            /* 擦除期间常亮（主循环停摆） */
     if (!Iap_Flash_EraseSectors(0U, sectors))
     {
+        Boot_Led_Set(BOOT_LED_ERROR);
         reply_nak(seq, IAP_ERR_FLASH, 0U);
         return;
     }
+    Boot_Led_Set(BOOT_LED_XFER);
 
     s_dl_active = true;
     s_dl_total  = total;
@@ -215,12 +219,15 @@ static void handle_data(uint16_t seq, const uint8_t *pl, uint16_t len)
     if (s_block_len == IAP_BLOCK_SIZE)
     {
         /* 满 128 KB：先落盘，再回 ACK（主机在等 ACK，不会在此期间发送） */
+        Boot_Led_Set(BOOT_LED_BUSY);        /* 编程期间常亮 */
         if (!Iap_Flash_Write(IAP_APP_BASE + s_block_base, s_block, IAP_BLOCK_SIZE))
         {
             s_dl_active = false;
+            Boot_Led_Set(BOOT_LED_ERROR);
             reply_nak(seq, IAP_ERR_FLASH, s_block_base);
             return;
         }
+        Boot_Led_Set(BOOT_LED_XFER);
         s_block_base = (uint32_t)(s_block_base + IAP_BLOCK_SIZE);
         s_block_len  = 0U;
     }
@@ -252,6 +259,8 @@ static void handle_end(uint16_t seq, const uint8_t *pl, uint16_t len)
         return;
     }
 
+    Boot_Led_Set(BOOT_LED_BUSY);            /* 尾块写入 / 校验 / 写头期间常亮 */
+
     /* 尾块不足 32 B 时补 0xFF */
     if (s_block_len > 0U)
     {
@@ -264,6 +273,7 @@ static void handle_end(uint16_t seq, const uint8_t *pl, uint16_t len)
         if (!Iap_Flash_Write(IAP_APP_BASE + s_block_base, s_block, n))
         {
             s_dl_active = false;
+            Boot_Led_Set(BOOT_LED_ERROR);
             reply_nak(seq, IAP_ERR_FLASH, s_block_base);
             return;
         }
@@ -274,6 +284,7 @@ static void handle_end(uint16_t seq, const uint8_t *pl, uint16_t len)
     if (!Iap_Image_Verify(s_dl_total, s_dl_crc))
     {
         s_dl_active = false;
+        Boot_Led_Set(BOOT_LED_ERROR);
         reply_nak(seq, IAP_ERR_CRC, 0U);
         return;
     }
@@ -281,11 +292,13 @@ static void handle_end(uint16_t seq, const uint8_t *pl, uint16_t len)
     if (!Iap_Image_WriteHeader(s_dl_total, s_dl_crc, 0x00010000U))
     {
         s_dl_active = false;
+        Boot_Led_Set(BOOT_LED_ERROR);
         reply_nak(seq, IAP_ERR_FLASH, IAP_HDR_ADDR);
         return;
     }
 
     s_dl_active = false;
+    Boot_Led_Set(BOOT_LED_WAIT);            /* 回到等待命令状态 */
     reply_ack(seq, NULL, 0U);
 }
 
