@@ -39,8 +39,8 @@
 /* USER CODE BEGIN PD */
 /* 启动窗口：上电后等待主机发起升级的时间，超时且有有效镜像则直接跳 App */
 #define BOOT_WINDOW_MS      800U
-/* 升级模式 LED 闪烁半周期 */
-#define IAP_LED_PERIOD_MS   500U
+/* 升级模式 LED 闪烁半周期：BL 模式全程快闪（窗口期与待机一致） */
+#define IAP_LED_PERIOD_MS   100U
 
 /* App 请求进入升级模式时写入的标志（软复位后 SRAM 保留） */
 #define BOOT_REQ_ADDR       0x2001FFF0U
@@ -136,9 +136,9 @@ int main(void)
   {
     Iap_Protocol_Poll();
 
-    if ((HAL_GetTick() - led_tick) >= 100U)
+    if ((HAL_GetTick() - led_tick) >= IAP_LED_PERIOD_MS)
     {
-      led_tick += 100U;
+      led_tick += IAP_LED_PERIOD_MS;
       HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);   /* 快闪：等待升级窗口 */
     }
 
