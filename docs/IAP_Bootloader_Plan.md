@@ -1,7 +1,7 @@
 # STM32H743 IAP Bootloader 设计规划
 
 > 目标：Bootloader 独占扇区 0，其余 15 个扇区全部给 App；串口 USART1 / 460800-8-N-1（DAPLink 板载 CH340 → COM3）；RAM 分块缓冲后按镜像长度决定擦除扇区数。
-> 版本：v0.2（2026-12-05，按单槽方案修订）
+> 版本：v0.3（2026-12-05，编程块调整为 128 KB）
 
 ---
 
@@ -12,7 +12,7 @@
 | Boot 分区 | Bank1 扇区 0，`0x08000000–0x0801FFFF`，128 KB |
 | App 分区 | `0x08020000–0x081FFFFF`，**15 个扇区 / 1920 KB** |
 | 升级方式 | 单槽原地升级：擦除目标扇区 → 分块写入 → 最后写镜像头 → 校验 → 跳转 |
-| 缓冲 | 4 KB RAM 块缓冲（AXI SRAM，32 B 对齐），收满即编程 |
+| 缓冲 | **128 KB RAM 块缓冲（AXI SRAM，32 B 对齐）**，与扇区等大，收满即整扇区编程 |
 | 擦除策略 | `sectors = ceil(len / 128KB)`，下限 1、上限 15，逐扇区擦除 |
 | 校验 | 逐帧 CRC16 + 整包 CRC32（镜像头最后写入，作为"有效"标志） |
 | 回滚 | 无（单槽设计）；掉电中断后由 Boot 等待重新下载 |
@@ -30,7 +30,7 @@
 | 同 Bank 擦写 | 擦写期间该 Bank 的读取被阻塞 → CPU 与 ISR **停摆**，操作完成后自动恢复（非复位） | 停摆期间串口字节会丢（RX 仅 1 字节暂存，FIFO 已关闭） |
 | 异 Bank 擦写 | 不影响另一 Bank 取指 | 写 Bank2 段时无停摆 |
 | 擦除时间 | 128 KB：1 s 典型 / 2 s 最大（并行度 x64） | 停摆最长 2 s/扇区，ACK 超时必须大于此值 |
-| 编程时间 | 32 B：100 µs 典型 / 200 µs 最大 | 4 KB 块 ≈ 12.8 ms 停摆 |
+| 编程时间 | 32 B：100 µs 典型 / 200 µs 最大 | **128 KB 块（4096 字）≈ 409.6 ms 停摆，最坏 819 ms** |
 | 扇区编号（HAL） | 每 Bank 内部 0–7，Bank 由 `Banks` 字段选 | Bank2 首扇区 = `FLASH_SECTOR_0 + FLASH_BANK_2` |
 | VTOR | 偏移须 512 B 整数倍 | App 基址 `0x08020000` 满足 |
 | 擦写寿命 | 10 k 次/扇区 | 单槽方案每次升级都消耗目标扇区寿命 |
@@ -86,7 +86,7 @@ const uint8_t boot_hdr_reserved[32] = {0};
 
 ```
 IDLE ──BEGIN{len,crc32}──► ERASING(ceil(len/128K) 扇区) ──READY──► RECEIVING
-                                                                    │ 每 4 帧(4 KB) 落盘一次
+                                                                    │ 每 128 帧(128 KB) 落盘一次
                                                                     ▼
       DONE ◄──校验通过── VERIFYING ◄──END{crc32}── 写镜像头(32 B，最后写)
         │
@@ -94,7 +94,7 @@ IDLE ──BEGIN{len,crc32}──► ERASING(ceil(len/128K) 扇区) ──READY�
 ```
 
 1. `BEGIN`：校验 `len ≤ APP_MAX_SIZE`，计算扇区数，逐扇区擦除并在扇区之间喂狗，完成后回 `READY`。
-2. `DATA`：1024 B/帧写入 4 KB RAM 缓冲；缓冲满 → 按 32 B Flash Word 编程 → ACK。
+2. `DATA`：1024 B/帧写入 **128 KB RAM 缓冲**（一扇区一块）；缓冲满 → 整扇区按 32 B Flash Word 编程 → ACK。
 3. `END`：回读全镜像计算 CRC32 比对；通过后写镜像头；再 `RESET`。
 4. 任一步失败 → 回 `ERROR`，镜像头保持无效，设备仍停在 Boot。
 
@@ -103,10 +103,11 @@ IDLE ──BEGIN{len,crc32}──► ERASING(ceil(len/128K) 扇区) ──READY�
 | 阶段 | 停摆时长 | 主机行为 |
 |---|---|---|
 | 擦除 1 扇区 | 1–2 s | 收到 ACK 后等待 `READY`，超时 ≥ 3 s/扇区 |
-| 写入 4 KB | ~12.8–25.6 ms | 停止等待 ACK，期间不发数据 |
-| 写 Bank2 段 | 无停摆 | 同上，协议不变 |
+| 写入 128 KB（整扇区） | ~410–820 ms | 停止等待 ACK，期间不发数据 |
+| 写 Bank2 段 | 无停摆，但 HAL 调用仍阻塞 410 ms | 同上，协议不变 |
 
 要求：**窗口必须为 1（严格停止等待）**。一旦上位机流水发送，停摆期间的字节必然丢失。
+另外，128 KB 块的 ACK 延迟达 410 ms，`DATA` 的 ACK 超时须从 300 ms 放宽到 **1.5 s**，且主机侧不能把"慢 ACK"误判为失败而重传（重传整扇区要先重新擦除，代价 1 s + 2.9 s）。
 
 ---
 
@@ -130,7 +131,7 @@ IDLE ──BEGIN{len,crc32}──► ERASING(ceil(len/128K) 扇区) ──READY�
 | 0x01 | PING | — | Boot 版本、芯片 ID |
 | 0x02 | INFO | — | APP_BASE、最大镜像长度、当前镜像长度/CRC/版本 |
 | 0x10 | BEGIN | len(4) + crc32(4) | ACK → 擦除 → READY |
-| 0x11 | DATA | offset(4) + data | ACK（每帧；落盘按 4 KB 批量） |
+| 0x11 | DATA | offset(4) + data | ACK（每帧；落盘按 128 KB 批量） |
 | 0x12 | END | crc32(4) | ACK / 校验失败 |
 | 0x13 | ABORT | — | 清状态，镜像头保持无效 |
 | 0x20 | READ | addr(4) + len(2) | 回读数据（联机校验） |
@@ -141,7 +142,7 @@ IDLE ──BEGIN{len,crc32}──► ERASING(ceil(len/128K) 扇区) ──READY�
 | 参数 | 值 |
 |---|---|
 | 单帧负载 | 1024 B（帧总长 1034 B） |
-| ACK 超时 | 300 ms（普通帧）/ 5 s（BEGIN 后） |
+| ACK 超时 | **1.5 s**（普通帧，覆盖 128 KB 块编程 410–820 ms）/ 5 s（BEGIN 后） |
 | 重传 | 3 次 |
 | 窗口 | 1（严格停止等待） |
 | 有效吞吐 | 40–44 KB/s |
@@ -154,7 +155,7 @@ IDLE ──BEGIN{len,crc32}──► ERASING(ceil(len/128K) 扇区) ──READY�
 #define APP_BASE        0x08020000U
 #define APP_MAX_SECTORS 15U
 #define FLASH_SECTOR_SZ 0x00020000U
-#define BLOCK_SIZE      4096U
+#define BLOCK_SIZE      131072U     /* 128 KB，与擦除扇区等大 */
 
 static uint8_t blk_buf[BLOCK_SIZE] __attribute__((aligned(32)));  /* AXI SRAM */
 static uint8_t fw_word[32] __attribute__((aligned(32)));
@@ -194,7 +195,7 @@ bool iap_erase(uint32_t first_global, uint32_t count)
     return true;
 }
 
-/* 4 KB 块写：32 B 对齐、D-Cache 回写 */
+/* 128 KB 块写（一整扇区）：32 B 对齐 */
 bool iap_write_block(uint32_t addr, const uint8_t *data, uint32_t len)
 {
     HAL_FLASH_Unlock();
@@ -215,11 +216,12 @@ bool iap_write_block(uint32_t addr, const uint8_t *data, uint32_t len)
 要点：
 
 1. 扇区号按 **Bank 内部 0–7** 编号，全局序号需自行映射（见 `iap_erase`）。
-2. 4 KB 块 = 128 个 Flash Word ≈ 12.8 ms 编程时间，是"停摆"与"ACK 延迟"的折中；块越大吞吐越高，但 ACK 延迟越大。
-3. 编程前必须 `SCB_CleanDCache_by_Addr`（AXI SRAM 可缓存），否则写入的是缓存旧值。
-4. 回读校验前 `SCB_InvalidateDCache_by_Addr`。
-5. 每次擦/写前清两个 Bank 的错误标志，避免一次失败连锁失败。
-6. 尾包不足 32 B 补 `0xFF`。
+2. 128 KB 块 = 4096 个 Flash Word ≈ 409.6 ms 编程时间（最坏 819 ms）。块与扇区等大后，逻辑变为"擦一个扇区 → 收满 128 帧 → 整扇区编程 → ACK"，一块恰好对应一个扇区，重传与校验的粒度也落在扇区上。
+3. RAM 占用：`blk_buf` 128 KB 放在 AXI SRAM（0x24000000，共 512 KB，当前 RW/ZI 仅约 14 KB）；不要放 DTCM（128 KB 会被占满，且 DMA 不可访问）。
+4. 每块编程完成后可对 128 KB 做一次回读 CRC32（约 2–3 ms），在扇区粒度上立刻发现坏块，避免整个镜像传完才报错。
+5. 缓存：`HAL_FLASH_Program` 是 CPU 逐字写 Flash（`*dest = *src` 循环 8 次），CPU 读自身缓存天然一致，当前路径**不强制** Clean；保留一次 `SCB_CleanDCache_by_Addr()` 属低成本防御，若将来改为 DMA 接收则变为必须。回读校验前必须 `SCB_InvalidateDCache_by_Addr`，否则读到缓存中的旧 `0xFF`。
+6. 每次擦/写前清两个 Bank 的错误标志，避免一次失败连锁失败。
+7. 尾包不足 32 B 补 `0xFF`。
 
 ---
 
@@ -286,13 +288,15 @@ tools/iap_host.py               上位机升级工具
 
 ## 8. 时间预算
 
-| 镜像大小 | 擦除扇区 | 擦除 | 传输 | 编程 | 合计（典型） |
-|---|---|---|---|---|---|
-| 46.8 KB（当前） | 1 | 1 s | 1.1 s | 0.15 s | **≈ 2.3 s** |
-| 512 KB | 4 | 4 s | 12.5 s | 1.6 s | ≈ 18 s |
-| 1920 KB（最大） | 15 | 15 s | 45 s | 6.1 s | ≈ 66 s |
+| 镜像大小 | 擦除扇区 | 编程块数 | 擦除 | 传输 | 编程 | 合计（典型） |
+|---|---|---|---|---|---|---|
+| 46.8 KB（当前） | 1 | 1（不满块） | 1 s | 1.1 s | 0.15 s | **≈ 2.3 s** |
+| 512 KB | 4 | 4 | 4 s | 12.5 s | 1.6 s | ≈ 18 s |
+| 1920 KB（最大） | 15 | 15 | 15 s | 45 s | 6.1 s | ≈ 66 s |
 
 （擦除按 1 s/扇区典型、编程按 100 µs/字、传输按 42 KB/s 估算；最坏情况擦除翻倍。）
+
+每 128 KB 块的实际耗时 ≈ 传输 2.87 s + 编程 0.41 s ≈ 3.3 s，其中编程的 410 ms 为整机停摆且 ACK 延迟——编程总时间是固定的，块大小只影响"停摆是分成 32 次小块还是 1 次大块"，对总时长影响 < 1%。
 
 ---
 
@@ -306,7 +310,9 @@ tools/iap_host.py               上位机升级工具
 | 停摆导致 SysTick 计数丢失 | 超时判断偏短 | 超时按"停摆上限"取值，不依赖精确计时 |
 | 看门狗在 2 s 擦除中复位 | 半擦状态 | IWDG ≥ 5 s，逐扇区喂狗 |
 | 镜像头与向量表重叠 | 跳转后 HardFault | 头固定在 +0x400，App 预留 32 B |
-| 未清 D-Cache | 写入错乱 / ECC 报错 | 编程前 Clean、回读前 Invalidate |
+| 未清 D-Cache / 未失效缓存 | 回读校验误判、编程内容错乱（DMA 场景） | 回读前 Invalidate；改用 DMA 接收后编程前必须 Clean |
+| 块级编程失败 | 需重传整个 128 KB 块（先重新擦除，1 s + 2.9 s） | 每块编程后立即回读 CRC32，尽早暴露；失败即回 ERROR 让上位机整块重发 |
+| 主机把 410 ms ACK 当超时 | 重复发送导致帧错位 | DATA 的 ACK 超时设 1.5 s，重传前必须与 MCU 的期望 offset 对齐 |
 | 误用 `FLASH_SECTOR_8` | 断言失败/擦错扇区 | H743 用 0–7 + `Banks` |
 | 反复升级同一扇区 | 寿命消耗（10 k） | 记录升级次数，接近上限告警 |
 
@@ -316,7 +322,7 @@ tools/iap_host.py               上位机升级工具
 
 | 类别 | 用例 | 判据 |
 |---|---|---|
-| 单元 | 32 B 对齐写读、4 KB 块写、扇区擦除后全 `0xFF` | 逐字节一致 |
+| 单元 | 32 B 对齐写读、128 KB 整块写、扇区擦除后全 `0xFF` | 逐字节一致 |
 | 扇区映射 | 46.8 KB → 1 扇区；300 KB → 3 扇区；1920 KB → 15 扇区 | 擦除数量与地址正确 |
 | 协议 | 正常帧、超长 LEN、CRC 错、SEQ 重复、半帧中断 | 错误帧丢弃并 NAK，不越界 |
 | 功能 | 升级后跳转运行；再次升级覆盖 | App 正常运行，版本号更新 |
