@@ -3,6 +3,7 @@
  * @brief   内部 Flash 擦除 / 编程封装
  */
 #include "iap_flash.h"
+#include "boot_wdg.h"
 #include "main.h"
 #include <string.h>
 
@@ -65,7 +66,7 @@ bool Iap_Flash_EraseSectors(uint32_t first_global, uint32_t count)
             ok = false;
             break;
         }
-        /* TODO: 此处按需喂看门狗（每扇区约 1 s） */
+        Boot_Wdg_Feed();        /* 单扇区擦除约 1 s，逐扇区喂狗 */
     }
 
     HAL_FLASH_Lock();
@@ -88,6 +89,10 @@ bool Iap_Flash_Write(uint32_t addr, const uint8_t *data, uint32_t len)
 
     for (i = 0U; i < len; i += 32U)
     {
+        if ((i % 8192U) == 0U)
+        {
+            Boot_Wdg_Feed();    /* 每 8 KB 喂一次，128 KB 整块约 410 ms */
+        }
         /* 源缓冲若由 DMA 写入，必须先回写 D-Cache；此处保留防御性调用 */
         SCB_CleanDCache_by_Addr((void *)(data + i), 32);
 

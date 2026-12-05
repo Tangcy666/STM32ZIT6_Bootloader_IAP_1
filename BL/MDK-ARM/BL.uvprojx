@@ -764,6 +764,11 @@
               <FilePath>../myCode/Boot/boot_led.c</FilePath>
             </File>
             <File>
+              <FileName>boot_wdg.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../myCode/Boot/boot_wdg.c</FilePath>
+            </File>
+            <File>
               <FileName>iap_protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>../myCode/Boot/iap_protocol.c</FilePath>

@@ -28,6 +28,7 @@
 #include "iap_protocol.h"
 #include "iap_uart.h"
 #include "boot_led.h"
+#include "boot_wdg.h"
 
 /* USER CODE END Includes */
 
@@ -148,6 +149,10 @@ int main(void)
     }
   }
 
+  /* 走到这里说明确定驻留升级模式（未跳转），此时才启动 IWDG。
+     IWDG 启动后无法停止且会跟随跳转，故绝不能在跳转分支之前启用。 */
+  Boot_Wdg_Start();
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -156,6 +161,7 @@ int main(void)
   {
     Iap_Protocol_Poll();
     Boot_Led_Poll();
+    Boot_Wdg_Feed();
 
     /* USER CODE END WHILE */
 
