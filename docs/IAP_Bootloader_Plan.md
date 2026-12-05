@@ -703,3 +703,26 @@ t.halt(); print(t.read32(0x2402267C)); t.resume()   # 重复几次
 ```
 
 若数值反复归零，说明在复位循环而非死循环；再配合 `RCC->RSR`（`0x58024474`）与 `VTOR`（`0xE000ED08`）判断复位发生在跳转前还是跳转后。
+
+---
+
+## 21. 配套技能：pyocd-debug（用户级 Skill）
+
+联调期间积累的 pyOCD 命令行调试经验已固化为技能，位于 `~/.workbuddy/skills/pyocd-debug/`：
+
+| 资源 | 内容 |
+|---|---|
+| `SKILL.md` | 触发条件、8 条环境坑位、4 个常用配方 |
+| `scripts/fault_dump.py` | 读 PC/LR/SP/xPSR、CFSR/HFSR/MMFAR/BFAR/VTOR 与压栈帧并解码 |
+| `scripts/watch_var.py` | 运行态轮询某 RAM 变量，判定"复位循环 / 死循环 / 正常" |
+| `scripts/flash_swd.py` | attach 模式 + FlashLoader 烧写，绕过克隆件的复位断言 |
+| `scripts/pyocd_common.py` | 会话建立、Intel HEX 解析、CFSR/HFSR 位名 |
+| `references/cortex_m_registers.md` | SCB/NVIC/SysTick/IWDG/RCC 地址与位域表 |
+
+典型用法：
+
+```bash
+python fault_dump.py --target stm32h743xx
+python watch_var.py --addr 0x2400085C --count 6 --interval 0.3
+python flash_swd.py --file app.hex --base 0x08020000
+```
