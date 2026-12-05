@@ -14,7 +14,8 @@
 
 #define IAP_HDR_OFFSET      0x400U
 #define IAP_HDR_ADDR        (IAP_APP_BASE + IAP_HDR_OFFSET)
-#define IAP_HDR_MAGIC       0x50414D49U     /* "IMAP" */
+#define IAP_HDR_MAGIC       0x50414D49U     /* "IMAP"：IAP 下载并校验通过后写入 */
+#define IAP_HDR_MAGIC_KEIL  0x4C49454BU     /* "KEIL"：调试器直烧镜像自带，仅做向量表检查 */
 
 typedef struct
 {

@@ -550,3 +550,53 @@ python tools/iap_host.py --port COM3 enter-boot
 2. 中断一次 `-f` 后，DAPLink 的 HID 句柄可能被占（`hid.device.open_path: already open`），Keil 与 pyOCD 都无法再连，**需拔插 USB**。
 
 因此批量测速建议直接用串口 IAP；SWD 只用于救砖与首次烧录。
+
+---
+
+## 18. 双魔数：IAP 安装 vs 调试器直烧
+
+`0x08020400` 的 32 B 槽位有两种合法内容，BL 启动时分别处理：
+
+| 魔数 | 值（小端字节） | 写入方 | BL 的判据 |
+|---|---|---|---|
+| `IAP_HDR_MAGIC` | `49 4D 41 50`（"IMAP"） | IAP 在整包校验通过后写入 | magic + `hdr_crc` + 长度范围 + 向量表 |
+| `IAP_HDR_MAGIC_KEIL` | `4B 45 49 4C`（"KEIL"） | **编译进 App 镜像**，Keil/调试器直烧时落盘 | 仅向量表（SP/RV 合法） |
+| 其它（含全 `0xFF`） | — | — | 视为无镜像，驻留 IAP |
+
+App 侧实现（`Core/Src/main.c`）：
+
+```c
+__attribute__((used, section(".ARM.__at_0x08020400")))
+const uint8_t boot_hdr_reserved[32] = { 0x4B,0x45,0x49,0x4C, 0xFF ... };
+```
+
+### 关键约束：IAP 写入时必须先清头区
+
+镜像里既然带了 `"KEIL"`，IAP 下载写首块时若原样落盘，就会把 `0x08020400` 的某些位写成 0；随后写 IMAP 头需要把 0 改回 1——**Flash 做不到**，写头必失败。因此 BL 在落盘前把头区强制改回 `0xFF`：
+
+```c
+if (s_block_base == 0U)
+{
+    memset(&s_block[IAP_HDR_OFFSET], 0xFF, 32U);   /* 首块含头槽位 */
+}
+```
+
+整包 CRC 的约定本来就是"头区按 0xFF 参与"，所以主机、BL 校验、实际落盘三者仍然一致。
+
+### 验证记录
+
+| 步骤 | 结果 |
+|---|---|
+| Keil 直烧 App（镜像自带 "KEIL"） | 复位后**直接进入 App**，回显 `KEIL-DIRECT-BOOT` |
+| `READ 0x08020400` | `4B 45 49 4C`（"KEIL"） |
+| 走 IAP 重新下载同一镜像 | 2.3 s 成功，校验与写头均通过 |
+| IAP 后再读头 | `49 4D 41 50 10 B5 00 00`（"IMAP"，len=0xB510=46352） |
+| 复位 | App 正常运行，回显 `IAP-STILL-OK` |
+
+### 安全边界
+
+`"KEIL"` 路径**没有长度与整包 CRC 保护**，只验证向量表。若 Keil 烧写中途失败且已写过头区，BL 可能跳进半包镜像。缓解措施：
+
+1. Keil 下载默认开启 Verify，失败会明确报错，此时不要复位；
+2. 对可靠性要求高的场合，烧完用 IAP 再走一次（会写入 IMAP 头，获得完整 CRC 保护）；
+3. 若需彻底严格，可在构建后由脚本把整包 CRC 填进头区（需 post-build 步骤，暂未做）。

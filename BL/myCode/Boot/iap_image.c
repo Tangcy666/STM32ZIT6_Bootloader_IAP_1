@@ -28,18 +28,25 @@ bool Iap_Image_IsValid(void)
     uint32_t rv;
 
     read_header(&hdr);
-    if (hdr.magic != IAP_HDR_MAGIC)
+
+    if (hdr.magic == IAP_HDR_MAGIC)
     {
+        /* IAP 安装：长度 / 头校验都必须成立 */
+        if (hdr.hdr_crc != Iap_Crc32((const uint8_t *)&hdr, 16U))
+        {
+            return false;
+        }
+        if ((hdr.img_len == 0U) || (hdr.img_len > IAP_APP_MAX_SIZE))
+        {
+            return false;
+        }
+    }
+    else if (hdr.magic != IAP_HDR_MAGIC_KEIL)
+    {
+        /* 既不是 IAP 头也不是直烧标记：无有效镜像 */
         return false;
     }
-    if (hdr.hdr_crc != Iap_Crc32((const uint8_t *)&hdr, 16U))
-    {
-        return false;
-    }
-    if ((hdr.img_len == 0U) || (hdr.img_len > IAP_APP_MAX_SIZE))
-    {
-        return false;
-    }
+    /* 注意：KEIL 直烧镜像没有长度与 CRC 信息，仅靠向量表判据放行 */
 
     /* 向量表合法性：栈顶在 RAM，复位向量在 App 区且 Thumb 位为 1 */
     sp = *(volatile uint32_t *)IAP_APP_BASE;

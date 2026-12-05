@@ -219,6 +219,12 @@ static void handle_data(uint16_t seq, const uint8_t *pl, uint16_t len)
     if (s_block_len == IAP_BLOCK_SIZE)
     {
         /* 满 128 KB：先落盘，再回 ACK（主机在等 ACK，不会在此期间发送） */
+        if (s_block_base == 0U)
+        {
+            /* 首块含镜像头槽位：清成 0xFF，避免镜像自带的 "KEIL" 标记锁死位，
+               否则整包校验通过后无法再写入 IMAP 头（Flash 只能 1→0） */
+            memset(&s_block[IAP_HDR_OFFSET], 0xFF, 32U);
+        }
         Boot_Led_Set(BOOT_LED_BUSY);        /* 编程期间常亮 */
         if (!Iap_Flash_Write(IAP_APP_BASE + s_block_base, s_block, IAP_BLOCK_SIZE))
         {
@@ -269,6 +275,11 @@ static void handle_end(uint16_t seq, const uint8_t *pl, uint16_t len)
         if (pad > 0U)
         {
             memset(&s_block[s_block_len], 0xFF, pad);
+        }
+        /* 镜像不足 128 KB 时头部位仍在首块内，同样清掉直烧标记 */
+        if ((s_block_base == 0U) && (n > (IAP_HDR_OFFSET + 32U)))
+        {
+            memset(&s_block[IAP_HDR_OFFSET], 0xFF, 32U);
         }
         if (!Iap_Flash_Write(IAP_APP_BASE + s_block_base, s_block, n))
         {
