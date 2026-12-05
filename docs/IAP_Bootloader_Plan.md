@@ -834,3 +834,35 @@ BL 的接收早已改为 RXNE 中断 + 8 KB 环形缓冲，但 `BL.ioc` 里仍�
 ### 注意
 
 `App` 工程仍有 DMA（`USART1_TX`、`DAC1_CH1`、`USART3_TX`），且 `MyCode/Hardware/uart.c` 确实调用了 `HAL_UART_Transmit_DMA`，属正常使用，未做改动。判断标准是"代码里是否真的调用了 DMA API"，而不是"`.ioc` 里有没有配"。
+
+---
+
+## 25. BL 工程采用工程内库副本（方案 B）
+
+CubeMX 每次生成都会把 `Drivers/` 复制进 `BL/Drivers`，并在 `BL.uvprojx` 里按 `../Drivers/...` 登记源文件。原先工程指向仓库根的 `../../Drivers`，两者并存会产生 **20 个 HAL 源文件的重复编译**（链接时重复定义）。最终选择顺应 CubeMX：
+
+| 项 | 决定 |
+|---|---|
+| 库位置 | `BL/Drivers/`（83 MB，CubeMX 生成或手动 `cp -r Drivers BL/Drivers`） |
+| 工程路径 | 全部改为 `../Drivers/...`（22 处，含 include 路径） |
+| 版本管理 | `BL/Drivers/` 写入 `.gitignore`，不入库 |
+| 仓库根 `Drivers/` | 仍供 App 使用，同时是副本的来源 |
+
+### 新克隆仓库后的准备
+
+```bash
+cp -r Drivers BL/Drivers        # 或者用 CubeMX 打开 BL.ioc 生成一次
+```
+
+否则 Keil 会报找不到 `../Drivers/...` 下的源文件。
+
+### 验证
+
+| 项目 | 结果 |
+|---|---|
+| 编译 | Code 40 550 B / RO 786 / RW 16 / ZI 153 968，0 Error 0 Warning（与切换前完全一致） |
+| 烧录 + IAP（ESP8266, 2 KB 帧） | `enter-boot` → 46 352 B / 2.6 s → 重启 → 回显 `PLAN-B` |
+
+### 遗留观察点
+
+再次点击 CubeMX Generate 后，需要确认它不会为同一批源文件再追加一组 `../Drivers` 条目（同一路径重复登记）。若出现，删掉新增的那一组即可，其余保持一致。
