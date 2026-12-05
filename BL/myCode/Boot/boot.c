@@ -9,8 +9,6 @@
 #include "main.h"
 #include "usart.h"
 
-extern DMA_HandleTypeDef hdma_usart1_rx;
-
 bool Boot_AppValid(void)
 {
     return Iap_Image_IsValid();
@@ -44,10 +42,17 @@ void Boot_JumpToApp(void)
         NVIC->ICER[i] = 0xFFFFFFFFU;
         NVIC->ICPR[i] = 0xFFFFFFFFU;
     }
-    SysTick->CTRL = 0U;
 
     (void)HAL_UART_DeInit(&huart1);
-    (void)HAL_DMA_DeInit(&hdma_usart1_rx);
+
+    /* 把时钟树恢复到复位状态（SYSCLK=HSI、PLL/PLL2 关闭），
+       否则 App 重新执行 SystemClock_Config / MspInit 时可能因时钟已配置而进入 Error_Handler。 */
+    (void)HAL_RCC_DeInit();
+    (void)HAL_DeInit();
+
+    SysTick->CTRL = 0U;
+    SysTick->LOAD = 0U;
+    SysTick->VAL  = 0U;
 
     SCB_CleanInvalidateDCache();
     SCB_InvalidateICache();
@@ -56,9 +61,18 @@ void Boot_JumpToApp(void)
     __DSB();
     __ISB();
 
-    __set_MSP(sp);
-    __DSB();
-    __ISB();
-
-    ((void (*)(void))rv)();     /* 跳 Reset_Handler，不是 main */
+    /* 切栈 + 开中断 + 跳转必须放在同一段汇编中：
+       若写成 C 代码 "__set_MSP(sp); ((void(*)(void))rv)();"，
+       编译器会在 MSR MSP 之后仍用 [sp,#x] 读取局部变量 rv，
+       而此刻 SP 已指向 App 栈，取到的是未初始化内存（实测为 0），
+       结果是 BLX 0 → INVSTATE 硬故障（CFSR=0x20000 / HFSR=0x40000000）。 */
+    __ASM volatile(
+        "msr   msp, %0  \n"
+        "dsb            \n"
+        "isb            \n"
+        "cpsie i        \n"
+        "bx    %1       \n"
+        : : "r"(sp), "r"(rv)
+    );
+    __builtin_unreachable();
 }

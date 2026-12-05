@@ -62,6 +62,16 @@ static void MPU_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/* 为 Bootloader 的 32 B 镜像头预留空间（地址 0x08020400），内容必须为 0xFF：
+ * Flash 只能 1→0，若此处被填 0x00，IAP 写入镜像头将失败。 */
+__attribute__((used, section(".ARM.__at_0x08020400")))
+const uint8_t boot_hdr_reserved[32] =
+{
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
+};
 
 /* USER CODE END 0 */
 
@@ -111,7 +121,7 @@ int main(void)
   /* Debug 串口(USART1, PA9/PA10, 460800-8-N-1) */
   Uart_Init(&Uart_Debug);
   Uart_Start_Receive(&Uart_Debug);
-  Uart_Send_String(&Uart_Debug, "\r\n[BOOT] Debug UART ready.\r\n");
+  Uart_Send_String(&Uart_Debug, "\r\n[APP] running at 0x08020000\r\n");
 
   uint32_t blink_tick = HAL_GetTick();
   uint16_t echo_len = 0;

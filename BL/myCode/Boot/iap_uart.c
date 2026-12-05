@@ -1,46 +1,60 @@
 /**
  * @file    iap_uart.c
- * @brief   USART1 循环 DMA 接收 + 阻塞发送
+ * @brief   USART1 接收：RXNE 中断写入 8 KB 环形缓冲；发送为阻塞方式
+ * @note    初版的 DMA1_Stream1 循环接收在此硬件（DAPLink 板载 CH340）上未能验证通过，
+ *          为优先保证链路可用改为中断接收。环形缓冲仍为 8 KB，对外接口不变，
+ *          后续若确认 DMA 可用，只需替换本文件实现。
  */
 #include "iap_uart.h"
 #include "main.h"
 #include "usart.h"
 #include <string.h>
 
-extern DMA_HandleTypeDef hdma_usart1_rx;
+#define IAP_RX_RING_SIZE    8192U       /* 必须是 2 的幂 */
+#define IAP_RX_RING_MASK    (IAP_RX_RING_SIZE - 1U)
 
-static uint8_t  s_rx_stage[IAP_RX_STAGE_SIZE] __attribute__((aligned(32)));
-static uint32_t s_rd;
+static uint8_t           s_ring[IAP_RX_RING_SIZE];
+static volatile uint32_t s_head;        /* 中断写 */
+static volatile uint32_t s_tail;        /* 主循环读 */
+static uint8_t           s_byte;
 
 void Iap_Uart_Start(void)
 {
-    /* 清残留错误标志，避免上一帧数据造成 ORE */
+    s_head = 0U;
+    s_tail = 0U;
+
     __HAL_UART_CLEAR_OREFLAG(&huart1);
-
-    /* 关闭串口的 DMA 接收请求，配置完成后重新打开 */
-    ATOMIC_CLEAR_BIT(huart1.Instance->CR3, USART_CR3_DMAR);
-
-    (void)HAL_DMA_Start(&hdma_usart1_rx,
-                        (uint32_t)(uintptr_t)&huart1.Instance->RDR,
-                        (uint32_t)(uintptr_t)s_rx_stage,
-                        IAP_RX_STAGE_SIZE);
-
-    s_rd = 0U;
-    ATOMIC_SET_BIT(huart1.Instance->CR3, USART_CR3_DMAR);
+    (void)HAL_UART_Receive_IT(&huart1, &s_byte, 1U);
 }
 
-static uint32_t write_index(void)
+/* HAL 接收完成回调：入环形缓冲并重新挂接单字节接收 */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
-    uint32_t ndtr = __HAL_DMA_GET_COUNTER(&hdma_usart1_rx);
+    if (huart->Instance == USART1)
+    {
+        uint32_t next = (s_head + 1U) & IAP_RX_RING_MASK;
+        if (next != s_tail)             /* 满则丢弃新字节 */
+        {
+            s_ring[s_head] = s_byte;
+            s_head = next;
+        }
+        (void)HAL_UART_Receive_IT(&huart1, &s_byte, 1U);
+    }
+}
 
-    return (ndtr >= IAP_RX_STAGE_SIZE) ? 0U : (IAP_RX_STAGE_SIZE - ndtr);
+/* 串口错误：清标志并重新挂接，避免 ORE 后接收停摆 */
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART1)
+    {
+        __HAL_UART_CLEAR_OREFLAG(huart);
+        (void)HAL_UART_Receive_IT(&huart1, &s_byte, 1U);
+    }
 }
 
 uint32_t Iap_Uart_Available(void)
 {
-    uint32_t wr = write_index();
-
-    return (wr >= s_rd) ? (wr - s_rd) : (IAP_RX_STAGE_SIZE - s_rd + wr);
+    return (s_head - s_tail) & IAP_RX_RING_MASK;
 }
 
 uint32_t Iap_Uart_Read(uint8_t *dst, uint32_t max_len)
@@ -57,24 +71,17 @@ uint32_t Iap_Uart_Read(uint8_t *dst, uint32_t max_len)
         n = max_len;
     }
 
-    /* DMA 写入绕过缓存，读前失效整块暂存区 */
-    SCB_InvalidateDCache_by_Addr((void *)s_rx_stage, (int32_t)IAP_RX_STAGE_SIZE);
-
-    first = IAP_RX_STAGE_SIZE - s_rd;
+    first = IAP_RX_RING_SIZE - s_tail;
     if (n <= first)
     {
-        memcpy(dst, &s_rx_stage[s_rd], n);
-        s_rd += n;
+        memcpy(dst, &s_ring[s_tail], n);
+        s_tail = (s_tail + n) & IAP_RX_RING_MASK;
     }
     else
     {
-        memcpy(dst, &s_rx_stage[s_rd], first);
-        memcpy(dst + first, s_rx_stage, n - first);
-        s_rd = n - first;
-    }
-    if (s_rd >= IAP_RX_STAGE_SIZE)
-    {
-        s_rd = 0U;
+        memcpy(dst, &s_ring[s_tail], first);
+        memcpy(dst + first, s_ring, n - first);
+        s_tail = n - first;
     }
     return n;
 }

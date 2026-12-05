@@ -1,7 +1,7 @@
 # STM32H743 IAP Bootloader 设计规划
 
 > 目标：Bootloader 独占扇区 0，其余 15 个扇区全部给 App；串口 USART1 / 460800-8-N-1（DAPLink 板载 CH340 → COM3）；RAM 分块缓冲后按镜像长度决定擦除扇区数。
-> 版本：v0.4（2026-12-05，方案 B 落地：8 KB DMA 接收暂存 + 128 KB 块编程，BL 工程已建立）
+> 版本：v0.5（2026-12-05，端到端联调通过；记录两处必须修正的实现坑位）
 
 ---
 
@@ -369,3 +369,55 @@ const uint8_t boot_hdr_reserved[32] = {
 - AN4767：VTOR 512 B 对齐约束。
 - 本地 `stm32h743xx.h`：`FLASH_SECTOR_SIZE=0x00020000`、`FLASH_SECTOR_TOTAL=8`、`FLASH_BANK2_BASE=0x08100000`。
 - 本地 `stm32h7xx_hal_flash_ex.c`：`FLASH_Erase_Sector()` 按所选 Bank 写 CR1/CR2 的 SNB。
+
+---
+
+## 13. 实测记录（2026-12-05，DAPLink + COM3 @460800）
+
+| 项 | 结果 |
+|---|---|
+| `PING` | `BL version 1.0 tag=BL` |
+| `INFO` | base=0x08020000 / max=0x001E0000 / len=0 / valid=0（未下载时） |
+| IAP 下载 45640 B | 擦除 1 扇区 1.0 s；传输 1.9 s；校验+写头 0.2 s；**合计 3.1 s** |
+| 下载后跳转 | 复位后 App 输出 `[APP] running at 0x08020000` |
+| App 回显 | 发送 `IAP-OK\r\n` 原样返回 |
+| BL 镜像 | Code 49.0 KB，位于 0x08000000–0x0800BF…，未触及 App 区 |
+
+### 坑位 1：跳转必须用内联汇编（否则 `BLX 0` → INVSTATE 硬故障）
+
+写成 C 语句 `__set_MSP(sp); ((void(*)(void))rv)();` 时，AC6 会在 `MSR MSP` **之后**仍用 `[sp,#4]` 读取局部变量 `rv`；此时 SP 已切到 App 栈，取到未初始化内存（实测为 0），结果 `BLX 0`：
+
+```
+CFSR = 0x00020000 (INVSTATE)   HFSR = 0x40000000 (FORCED)   stacked PC = 0
+```
+
+正确做法（BL/myCode/Boot/boot.c）：
+
+```c
+__ASM volatile("msr msp, %0 \n dsb \n isb \n cpsie i \n bx %1 \n" : : "r"(sp), "r"(rv));
+```
+
+### 坑位 2：App 必须自带 VTOR 设置
+
+`system_stm32h7xx.c` 里 `SCB->VTOR` 的赋值被 `#if defined(USER_VECT_TAB_ADDRESS)` 包裹，而该宏在 CubeMX 生成文件中默认是注释状态。因此 App 工程必须在编译宏中显式加上：
+
+```
+VECT_TAB_OFFSET=0x00020000,USER_VECT_TAB_ADDRESS
+```
+
+否则 App 完全依赖 BL 事先写好的 VTOR，一旦用调试器直接启动 App 就会跑错向量表。
+
+### 坑位 3：接收实现由 DMA 回退为中断
+
+初版用 `DMA1_Stream1` 循环接收 8 KB，在此 DAPLink 板载 CH340 环境下未能验证通过（启动窗口内对 PING 无应答，且 `CR3.DMAR` 实测为 0、`NDTR` 为 0，说明流未真正启动）。为优先保证链路可用，改为 **RXNE 中断 + 8 KB 环形缓冲**，对外接口不变：
+
+```c
+#define IAP_RX_RING_SIZE 8192U   /* 2 的幂 */
+/* HAL_UART_RxCpltCallback 中入环 + 重新挂接单字节接收 */
+```
+
+8 KB 接收块与 128 KB 编程块的结构保持不变；若后续确认 DMA 可用，仅需替换 `iap_uart.c` 实现。
+
+### 坑位 4：进入升级模式的时间窗
+
+窗口 `BOOT_WINDOW_MS = 800`，主机必须在**复位后 800 ms 内**发出合法帧才能驻留 Boot。实测做法：上位机先占住串口并以 20 ms 间隔连发 `PING`，再触发复位（例如下载器烧录 BL 或 `AIRCR.SYSRESETREQ`），捕获窗口只需约 30 ms。
