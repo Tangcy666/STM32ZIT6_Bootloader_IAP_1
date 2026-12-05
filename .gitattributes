@@ -1,25 +1,41 @@
-# Normalize text files automatically.
+# 统一换行：文本文件由 Git 自动归一化，检出时按平台转换
 * text=auto
 
-# Script line endings.
-*.sh text eol=lf
-*.bat text eol=crlf
-*.cmd text eol=crlf
-*.ps1 text eol=crlf
+# ---------------------------------------------------------------------------
+# 源码与工程文件：固定换行，避免跨平台 diff 噪声
+# ---------------------------------------------------------------------------
+*.c        text eol=crlf
+*.h        text eol=crlf
+*.s        text eol=crlf
+*.uvprojx  text eol=crlf
+*.ioc      text eol=crlf
+*.md       text eol=lf
+*.py       text eol=lf
+*.sh       text eol=lf
+*.bat      text eol=crlf
+*.cmd      text eol=crlf
+*.ps1      text eol=crlf
+.gitignore     text eol=lf
+.gitattributes text eol=lf
 
-# Common binary files.
-*.png binary
-*.jpg binary
-*.jpeg binary
-*.gif binary
-*.bmp binary
-*.ico binary
-*.pdf binary
-*.zip binary
-*.7z binary
-*.bin binary
-*.elf binary
-*.axf binary
-*.o binary
-*.a binary
-*.lib binary
+# ---------------------------------------------------------------------------
+# 二进制：禁止换行转换与文本 diff
+# ---------------------------------------------------------------------------
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.bmp    binary
+*.ico    binary
+*.pdf    binary
+*.zip    binary
+*.7z     binary
+*.bin    binary
+*.elf    binary
+*.axf    binary
+*.hex    binary
+*.o      binary
+*.a      binary
+*.lib    binary
+*.uvoptx binary
+*.uvguix* binary
