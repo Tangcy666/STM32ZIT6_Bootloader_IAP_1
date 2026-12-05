@@ -36,9 +36,110 @@ public partial class MainWindow : Window
         CmbBaud.ItemsSource = new[] { "460800", "115200", "230400", "921600" };
         CmbBaud.SelectedIndex = 0;
 
+        CaptureIfRequested();
         RefreshPorts();
         SetConnected(false);
         Log("就绪。选择串口后点击「连接」。", BgDim);
+
+        // 支持把 .hex/.bin 拖到 exe 图标上，或作为命令行参数传入
+        foreach (string arg in Environment.GetCommandLineArgs().Skip(1))
+        {
+            if (!File.Exists(arg)) continue;
+            string ext = Path.GetExtension(arg);
+            if (ext.Equals(".hex", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".bin", StringComparison.OrdinalIgnoreCase))
+            {
+                LoadImage(arg);
+                break;
+            }
+        }
+
+        // 无人值守自检：IAPGUI_AUTOTEST=<port>，结果写入 IAPGUI_AUTOTEST_OUT
+        string? testPort = Environment.GetEnvironmentVariable("IAPGUI_AUTOTEST");
+        if (!string.IsNullOrEmpty(testPort))
+        {
+            Dispatcher.BeginInvoke(new Action(() => _ = RunAutoTestAsync(testPort)),
+                System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
+    }
+
+    /// <summary>自检：连接 → 下载 → 重启，结论落盘后退出。用于验证 GUI 的真实代码路径。</summary>
+    private async Task RunAutoTestAsync(string port)
+    {
+        var lines = new List<string>();
+        try
+        {
+            var ports = (CmbPort.ItemsSource as string[])?.ToList() ?? new List<string>();
+            int idx = ports.IndexOf(port);
+            if (idx < 0) throw new Exception($"端口 {port} 不在列表 {string.Join(",", ports)}");
+            CmbPort.SelectedIndex = idx;
+
+            OnToggleConnect(this, new RoutedEventArgs());
+            await Task.Delay(1500);
+            lines.Add($"connected={_dev is not null}");
+            if (_dev is null) throw new Exception("连接失败");
+
+            if (_image is null) throw new Exception("未加载镜像");
+            lines.Add($"image={_image.Length}B");
+
+            await DownloadAsync();
+            lines.Add($"phase={TxtPhase.Text}");
+            lines.Add($"percent={TxtPercent.Text}");
+            lines.Add($"rate={TxtRate.Text}");
+            lines.Add("result=OK");
+        }
+        catch (Exception ex)
+        {
+            lines.Add($"result=FAIL {ex.Message}");
+        }
+        finally
+        {
+            string outPath = Environment.GetEnvironmentVariable("IAPGUI_AUTOTEST_OUT")
+                             ?? Path.Combine(Path.GetTempPath(), "iapgui_autotest.txt");
+            try { File.WriteAllLines(outPath, lines); } catch { }
+            await Task.Delay(300);
+            Application.Current.Shutdown();
+        }
+    }
+
+
+    /// <summary>
+    /// 调试用：把窗口渲染成 PNG。用于在无人值守环境核对布局，
+    /// 避免屏幕截图被其它窗口遮挡。参数由环境变量传入，正常使用不触发。
+    /// </summary>
+    private void CaptureIfRequested()
+    {
+        string? outPath = Environment.GetEnvironmentVariable("IAPGUI_CAPTURE");
+        if (string.IsNullOrEmpty(outPath)) return;
+
+        string? widthText = Environment.GetEnvironmentVariable("IAPGUI_CAPTURE_WIDTH");
+        if (int.TryParse(widthText, out int w) && w > 300)
+        {
+            Width = w;
+            UpdateLayout();
+        }
+
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            try
+            {
+                int cw = (int)ActualWidth;
+                int ch = (int)ActualHeight;
+                var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                    cw, ch, 96, 96, PixelFormats.Pbgra32);
+                rtb.Render(this);
+
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+                using var fs = File.Create(outPath);
+                encoder.Save(fs);
+                Log($"已渲染窗口截图：{outPath}（{cw}x{ch}）", BgDim);
+            }
+            catch (Exception ex)
+            {
+                Log($"截图失败：{ex.Message}", BgErr);
+            }
+        }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
     // ---------------------------------------------------------------- 串口
@@ -183,6 +284,7 @@ public partial class MainWindow : Window
             _image = img;
             _imagePath = path;
             TxtFile.Text = path;
+            TxtFile.Foreground = BgText;
             BtnDownload.IsEnabled = _dev is not null;
             PrgBar.Value = 0;
             TxtPercent.Text = "0%";
@@ -194,7 +296,8 @@ public partial class MainWindow : Window
         {
             _image = null;
             _imagePath = null;
-            TxtFile.Text = "";
+            TxtFile.Text = "拖入 .hex / .bin 或点击「浏览…」";
+            TxtFile.Foreground = BgDim;
             BtnDownload.IsEnabled = false;
             ShowError($"加载失败：{ex.Message}");
         }
@@ -203,6 +306,10 @@ public partial class MainWindow : Window
     // ---------------------------------------------------------------- 下载
 
     private async void OnDownload(object sender, RoutedEventArgs e)
+        => await DownloadAsync();
+
+    /// <summary>下载主流程。抽成独立方法，便于自动化验证走同一条代码路径。</summary>
+    internal async Task DownloadAsync()
     {
         if (_dev is null || _image is null || _busy) return;
 

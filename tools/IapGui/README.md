@@ -40,3 +40,42 @@ IapGui/
 
 改协议时的验证方法：用 Python 侧算出的 `len`/`crc32` 与 C# 侧对比，两者必须完全相同。
 本仓库实测：镜像 45 368 B → CRC32 `0xE065B7E4`，两侧一致；实机下载 2.75 s / 27.9 KB/s。
+
+## 命令行参数
+
+把 `.hex` / `.bin` 作为第一个文件参数传入即可预加载：
+
+```
+IapGui.exe "App\MDK-ARM\Test\Test.hex"
+```
+
+也可以直接把固件文件拖到 exe 图标上。
+
+## 诊断开关（开发用）
+
+三个环境变量，正常使用不会触发：
+
+| 变量 | 作用 |
+|---|---|
+| `IAPGUI_CAPTURE=<png 路径>` | 启动后把窗口渲染成 PNG。用 `RenderTargetBitmap` 直接渲染视觉树，**不受其它窗口遮挡**，适合无人值守环境核对布局 |
+| `IAPGUI_CAPTURE_WIDTH=<像素>` | 配合上一项，指定渲染宽度（最小 300） |
+| `IAPGUI_AUTOTEST=<串口>` | 连接该串口并自动下载已加载的镜像，结果写入 `IAPGUI_AUTOTEST_OUT` 后退出。用于验证 GUI 的真实代码路径（连接 → 自动切入 BL → 下载 → 重启） |
+
+自动下载验证的实测输出：
+
+```
+connected=True
+image=45368B
+phase=重启并等待 App 启动…
+percent=100%
+result=OK
+```
+
+## 布局注意事项
+
+三条都是实际踩过的：
+
+- **镜像路径用 `Border + TextBlock`，不要用 `TextBox`**：自定义 TextBox 模板下 `PART_ContentHost` 与 `Padding` 冲突，文字会垂直裁切；且 TextBox 不支持省略号，长路径会溢出。改用 `TextTrimming="CharacterEllipsis"`。
+- **串口行用 `MinWidth` + 可压缩列**：窗口缩到 760 px 时先挤状态文字，不挤按钮，否则内容会跑出卡片右边界。
+- **卡片用 `Border` + `CornerRadius`，不用 `GroupBox`**：后者在深色主题下边框是系统灰，与整体不协调。
+

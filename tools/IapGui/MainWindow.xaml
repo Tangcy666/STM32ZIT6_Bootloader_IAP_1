@@ -27,15 +27,14 @@
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="120" />
+                        <ColumnDefinition Width="110" MinWidth="80" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="18" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="120" />
-                        <ColumnDefinition Width="18" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="118" MinWidth="88" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" MinWidth="0" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
@@ -47,26 +46,31 @@
                             Style="{StaticResource FlatButton}" Margin="8,0,0,0"
                             Padding="12,7" Click="OnRefreshPorts" />
 
-                    <TextBlock Grid.Column="4" Text="波特率" Style="{StaticResource KeyText}"
-                               Margin="0,0,8,0" />
-                    <ComboBox Grid.Column="5" x:Name="CmbBaud" Style="{StaticResource FlatCombo}" />
+                    <TextBlock Grid.Column="3" Text="波特率" Style="{StaticResource KeyText}"
+                               Margin="16,0,8,0" />
+                    <ComboBox Grid.Column="4" x:Name="CmbBaud" Style="{StaticResource FlatCombo}"
+                              Width="118" />
 
-                    <Button Grid.Column="7" x:Name="BtnConnect" Content="连接"
+                    <Button Grid.Column="5" x:Name="BtnConnect" Content="连接"
                             Style="{StaticResource AccentButton}" Width="80"
+                            HorizontalAlignment="Left" Margin="14,0,0,0"
                             Click="OnToggleConnect" />
 
-                    <StackPanel Grid.Column="9" Orientation="Horizontal"
-                                VerticalAlignment="Center" Margin="14,0,0,0">
+                    <!-- 状态区允许压缩，窗口变窄时先挤这里，不挤按钮 -->
+                    <StackPanel Grid.Column="6" Orientation="Horizontal"
+                                VerticalAlignment="Center" Margin="12,0,0,0">
                         <Ellipse x:Name="DotStatus" Width="8" Height="8"
                                  Fill="{StaticResource Err}" VerticalAlignment="Center" />
                         <TextBlock x:Name="TxtStatus" Text="未连接" Margin="6,0,0,0"
-                                   Style="{StaticResource KeyText}" />
+                                   Style="{StaticResource KeyText}"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="150" />
                     </StackPanel>
 
-                    <TextBlock Grid.Column="10" x:Name="TxtVersion" Text="—"
+                    <TextBlock Grid.Column="7" x:Name="TxtVersion" Text="—"
                                Style="{StaticResource ValueText}"
                                Foreground="{StaticResource TextDim}"
-                               Margin="16,0,0,0" FontSize="12" />
+                               Margin="14,0,0,0" FontSize="12"
+                               TextTrimming="CharacterEllipsis" MaxWidth="200" />
                 </Grid>
             </StackPanel>
         </Border>
@@ -116,7 +120,7 @@
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" MinWidth="120" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -124,8 +128,19 @@
 
                     <TextBlock Grid.Column="0" Text="镜像" Style="{StaticResource KeyText}"
                                Margin="0,0,8,0" />
-                    <TextBox Grid.Column="1" x:Name="TxtFile" Style="{StaticResource FlatTextBox}"
-                             IsReadOnly="True" />
+                    <!-- 用 TextBlock 而不是 TextBox：长路径可省略号截断，
+                         且不会出现自定义 TextBox 模板下的垂直裁切 -->
+                    <Border Grid.Column="1" Background="{StaticResource PanelAlt}"
+                            BorderBrush="{StaticResource Border}" BorderThickness="1"
+                            CornerRadius="6" Height="32" Padding="10,0"
+                            ToolTip="{Binding Text, ElementName=TxtFile}">
+                        <TextBlock x:Name="TxtFile" Text="拖入 .hex / .bin 或点击「浏览…」"
+                                   Foreground="{StaticResource TextDim}"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="12.5"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap" />
+                    </Border>
                     <Button Grid.Column="2" x:Name="BtnBrowse" Content="浏览…"
                             Style="{StaticResource FlatButton}" Margin="8,0,0,0"
                             Click="OnBrowse" />
@@ -172,15 +187,15 @@
                 <TextBlock Text="操作" Style="{StaticResource CardTitle}" Margin="0,0,0,6" />
                 <StackPanel Orientation="Horizontal">
                     <Button x:Name="BtnPing" Content="握手 PING" Style="{StaticResource FlatButton}"
-                            MinWidth="96" Click="OnPing" />
+                            MinWidth="90" Click="OnPing" />
                     <Button x:Name="BtnInfo" Content="查询信息" Style="{StaticResource FlatButton}"
-                            MinWidth="96" Margin="8,0,0,0" Click="OnInfo" />
+                            MinWidth="90" Margin="8,0,0,0" Click="OnInfo" />
                     <Button x:Name="BtnEnterBoot" Content="进入升级" Style="{StaticResource FlatButton}"
-                            MinWidth="96" Margin="8,0,0,0" Click="OnEnterBoot" />
+                            MinWidth="90" Margin="8,0,0,0" Click="OnEnterBoot" />
                     <Button x:Name="BtnReboot" Content="重启" Style="{StaticResource FlatButton}"
-                            MinWidth="80" Margin="8,0,0,0" Click="OnReboot" />
+                            MinWidth="72" Margin="8,0,0,0" Click="OnReboot" />
                     <Button x:Name="BtnClearLog" Content="清空日志" Style="{StaticResource FlatButton}"
-                            MinWidth="88" Margin="8,0,0,0" Click="OnClearLog" />
+                            MinWidth="84" Margin="8,0,0,0" Click="OnClearLog" />
                 </StackPanel>
             </StackPanel>
         </Border>
