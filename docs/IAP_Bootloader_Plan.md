@@ -515,3 +515,38 @@ python tools/iap_host.py --port COM3 enter-boot
 
 - 基准测试会写入合成镜像（内容为伪随机），测试后必须重新下载真实 App；
 - 中途中断会留下"已擦除但镜像头未写"的状态，设备会驻留 BL 等待重新下载（不会变砖）。
+
+---
+
+## 17. 与 DAPLink（Keil 下载）对比
+
+同一块板、同一根 DAPLink 克隆（jixin.pro CMSIS-DAP），Keil 默认下载设置：
+
+| 镜像 | 串口 IAP | Keil 下载 | 差异 |
+|---|---|---|---|
+| 46 352 B（App） | **2.1–2.3 s**（41 KB/s） | 7.5 s | IAP 快约 3 倍 |
+| 524 288 B（512 KB） | **18.5 s**（36 KB/s） | **≈ 49 s**（手动实测，约 10.7 KB/s） | IAP 快约 2.6 倍 |
+| 固定开销 | ≈ 0.2 s（校验+写头） | ≈ 3–6 s（UV4 启动 2.9 s + 连接/复位） | — |
+
+### 为什么 IAP 反而更快
+
+- Keil 侧 SWD 时钟为默认值（克隆件通常被限制在 1 MHz 量级），且默认开启 **Verify**，512 KB 需要"编程 + 逐字节回读比对"两遍；
+- 串口 460800 在 1024 B/帧、停止等待 + 每帧 ACK 的协议下可达 36–41 KB/s，已接近波特率上限（理论 46 KB/s）；
+- IAP 的校验是**整包 CRC32**（一次遍历），比 SWD 的逐字节 verify 便宜得多。
+
+### 使用建议
+
+| 场景 | 推荐 |
+|---|---|
+| 量产后现场升级 | 串口 IAP（无需拆机、无需调试器、免维护窗口约 20 s/512 KB） |
+| Boot 损坏、首次烧录、调试 | Keil + DAPLink（唯一能写入 `0x08000000` 的手段） |
+| 想提高 SWD 速度 | `Debug → Settings → Max Clock` 提到 4–10 MHz，并关闭 Verify；预计可降到 5–8 s 量级 |
+
+### 附：CLI 方式的可靠性
+
+用 `UV4.exe -f` 批量测时遇到两类问题，记录备查：
+
+1. `Programming Failed! RDDI-DAP Error / "Cortex-M7"` —— 512 KB 长传输在默认 SWD 时钟下会丢包；
+2. 中断一次 `-f` 后，DAPLink 的 HID 句柄可能被占（`hid.device.open_path: already open`），Keil 与 pyOCD 都无法再连，**需拔插 USB**。
+
+因此批量测速建议直接用串口 IAP；SWD 只用于救砖与首次烧录。
