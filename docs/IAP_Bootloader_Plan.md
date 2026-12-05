@@ -648,3 +648,58 @@ H7 的 IWDG 实例名是 `IWDG1`（双核系列还有 IWDG2），直接用 `IWDG
 
 - App 侧目前**没有**独立看门狗（BL 跳转时不会遗留），若需要 App 自身监控，应在 App 里重新初始化 IWDG；
 - 未做"卡死注入"测试（例如人为让主循环不再喂狗，观察 6 s 后是否复位）。
+
+---
+
+## 20. 跳转前把环境还干净（实现与一个真实事故）
+
+### 最终顺序（`BL/myCode/Boot/boot.c`）
+
+```
+__disable_irq()
+  → SysTick 三个寄存器清零
+  → NVIC ICER/ICPR 全清 + ICSR 清 PendSV/PendST
+  → HAL_UART_DeInit(&huart1)              // 关 BL 用的串口（含 GPIO/DMA）
+  → HAL_RCC_DeInit() + HAL_DeInit()       // 时钟降到 HSI 64 MHz、PLL 关闭
+  → reset_used_peripherals()              // 定向复位 USART1/DMA1/GPIOA/GPIOG
+  → __HAL_RCC_CLEAR_RESET_FLAGS()
+  → SCB_CleanInvalidateDCache() + SCB_InvalidateICache()
+  → SCB->VTOR = 0x08020000
+  → 单段汇编：msr msp / dsb / isb / cpsie i / bx
+```
+
+### 事故：全网复位导致"约 0.8 秒一次的复位循环"
+
+第一版为了"更彻底"，把 AHB1/2/3/4、APB1L/H、APB2/3/4 的 RSTR 全部置 `0xFFFFFFFF` 再清零。结果设备进入复位循环：`uwTick` 反复归零（391→693→236→538），BL 永远走不完 800 ms 启动窗口。
+
+原因是这类"全网复位"会把 **PWR 的电压档位**等系统级寄存器一并打回默认值；而当时 CPU 仍运行在 **480 MHz（VOS0）**，电压档位一掉即刻锁死，触发系统复位。也就是说：
+
+> 复位外设的动作必须发生在**降频之后**；而且不要碰 PWR/RTC 这类系统域外设。
+
+最终改为**只复位 BL 真正用过的三个外设**（USART1、DMA1、GPIOA/G），既把环境还给 App，又不波及系统级状态：
+
+```c
+RCC->APB2RSTR |= RCC_APB2RSTR_USART1RST;
+RCC->AHB1RSTR |= RCC_AHB1RSTR_DMA1RST;
+RCC->AHB4RSTR |= (RCC_AHB4RSTR_GPIOARST | RCC_AHB4RSTR_GPIOGRST);
+__DSB();
+/* 反向清除，释放复位 */
+```
+
+### 验证
+
+| 测试 | 结果 |
+|---|---|
+| Keil 烧 BL → 复位 | App 正常启动，回显 `CLEAN-V2` |
+| 运行 8 s 后 | 仍正常回显，无复位 |
+| `enter-boot` → IAP 下载 → `--reboot` | 2.3 s 完成，App 恢复回显 `IAP-REG` |
+
+### 排查手法（可复用）
+
+怀疑"复位循环"时，用 pyOCD 每隔 0.3 s 读一次 `uwTick`（`0x2402267C`）：
+
+```python
+t.halt(); print(t.read32(0x2402267C)); t.resume()   # 重复几次
+```
+
+若数值反复归零，说明在复位循环而非死循环；再配合 `RCC->RSR`（`0x58024474`）与 `VTOR`（`0xE000ED08`）判断复位发生在跳转前还是跳转后。
