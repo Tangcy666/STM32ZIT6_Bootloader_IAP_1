@@ -37,6 +37,8 @@
 /* USER CODE BEGIN PD */
 /* LED 闪烁半周期，单位 ms */
 #define LED_BLINK_DELAY_MS    500U
+/* 单次回显最大长度，单位 字节 */
+#define UART_ECHO_CHUNK_SIZE  64U
 
 /* USER CODE END PD */
 
@@ -48,7 +50,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-
+static uint8_t echo_buf[UART_ECHO_CHUNK_SIZE];
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -111,14 +113,32 @@ int main(void)
   Uart_Start_Receive(&Uart_Debug);
   Uart_Send_String(&Uart_Debug, "\r\n[BOOT] Debug UART ready.\r\n");
 
+  uint32_t blink_tick = HAL_GetTick();
+  uint16_t echo_len = 0;
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-    HAL_Delay(LED_BLINK_DELAY_MS);
+    /* LED：非阻塞闪烁，避免 HAL_Delay 阻塞串口响应 */
+    if ((HAL_GetTick() - blink_tick) >= LED_BLINK_DELAY_MS)
+    {
+      blink_tick += LED_BLINK_DELAY_MS;
+      HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+    }
+
+    /* UART：接收缓冲有数据则原样回传，用于链路校验 */
+    echo_len = Uart_GetAvailableData(&Uart_Debug);
+    if (echo_len > 0U)
+    {
+      if (echo_len > UART_ECHO_CHUNK_SIZE)
+      {
+        echo_len = UART_ECHO_CHUNK_SIZE;
+      }
+      echo_len = Uart_Read(&Uart_Debug, echo_buf, echo_len);
+      Uart_Send_Data(&Uart_Debug, echo_buf, echo_len);
+    }
 
     /* USER CODE END WHILE */
 
