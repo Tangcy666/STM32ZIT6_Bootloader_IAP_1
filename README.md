@@ -32,7 +32,8 @@ BL/                    Bootloader 工程（独立 CubeMX 工程，Target: BL）
   Drivers/             库副本（CubeMX 生成，83 MB，已 gitignore）
   BL.ioc
   MDK-ARM/             BL.uvprojx
-tools/                 iap_host.py（下载/握手）、iap_bench.py（测速）
+tools/                 iap_host.py（协议实现 + CLI）、iap_bench.py（测速）
+  IapGui/              WPF 图形客户端（.NET 9，依赖框架，约 1.8 MB）
 docs/                  设计与实测文档
 ```
 

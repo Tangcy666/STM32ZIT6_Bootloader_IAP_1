@@ -35,7 +35,8 @@ Test_ZIT6_Bootloader/
 │   ├── Drivers/            库副本（CubeMX 生成，83 MB，gitignore）
 │   ├── BL.ioc
 │   └── MDK-ARM/BL.uvprojx
-├── tools/                  iap_host.py（下载/握手）、iap_bench.py（测速）
+├── tools/                  iap_host.py（协议实现 + CLI）、iap_bench.py（测速）
+│   └── IapGui/             WPF 客户端（.NET 9，需 .NET 9 Desktop Runtime）
 ├── docs/IAP_Bootloader_Plan.md   设计决策 + 27 节实测记录
 ├── README.md               使用与接入指南
 └── CONTEXT.md              本文件
@@ -152,4 +153,5 @@ python tools/iap_host.py --port COM7 download App/MDK-ARM/Test/Test.hex --reboot
 |---|---|
 | `README.md` | 分区约定、六步接入新 App 工程、检查清单、故障对照表 |
 | `docs/IAP_Bootloader_Plan.md` | 设计决策、协议细节、27 节实测数据与事故复盘 |
+| `tools/IapGui/README.md` | WPF 客户端构建与使用 |
 | `~/.workbuddy/skills/pyocd-debug/` | pyOCD 命令行调试技能（故障解码、复位循环检测、SWD 烧写） |
