@@ -98,3 +98,11 @@ $RECYCLE.BIN/
 
 # WorkBuddy local workspace data
 .workbuddy/
+
+# BL bootloader project build output
+BL/MDK-ARM/BL/
+BL/MDK-ARM/.vscode/
+
+# BL bootloader project build output
+BL/MDK-ARM/BL/
+BL/MDK-ARM/.vscode/

@@ -1,7 +1,7 @@
 # STM32H743 IAP Bootloader 设计规划
 
 > 目标：Bootloader 独占扇区 0，其余 15 个扇区全部给 App；串口 USART1 / 460800-8-N-1（DAPLink 板载 CH340 → COM3）；RAM 分块缓冲后按镜像长度决定擦除扇区数。
-> 版本：v0.3（2026-12-05，编程块调整为 128 KB）
+> 版本：v0.4（2026-12-05，方案 B 落地：8 KB DMA 接收暂存 + 128 KB 块编程，BL 工程已建立）
 
 ---
 
@@ -12,7 +12,7 @@
 | Boot 分区 | Bank1 扇区 0，`0x08000000–0x0801FFFF`，128 KB |
 | App 分区 | `0x08020000–0x081FFFFF`，**15 个扇区 / 1920 KB** |
 | 升级方式 | 单槽原地升级：擦除目标扇区 → 分块写入 → 最后写镜像头 → 校验 → 跳转 |
-| 缓冲 | **128 KB RAM 块缓冲（AXI SRAM，32 B 对齐）**，与扇区等大，收满即整扇区编程 |
+| 缓冲 | **8 KB DMA 循环接收暂存 + 128 KB 编程块**（均位于 AXI SRAM，32 B 对齐） |
 | 擦除策略 | `sectors = ceil(len / 128KB)`，下限 1、上限 15，逐扇区擦除 |
 | 校验 | 逐帧 CRC16 + 整包 CRC32（镜像头最后写入，作为"有效"标志） |
 | 回滚 | 无（单槽设计）；掉电中断后由 Boot 等待重新下载 |
@@ -131,7 +131,7 @@ IDLE ──BEGIN{len,crc32}──► ERASING(ceil(len/128K) 扇区) ──READY�
 | 0x01 | PING | — | Boot 版本、芯片 ID |
 | 0x02 | INFO | — | APP_BASE、最大镜像长度、当前镜像长度/CRC/版本 |
 | 0x10 | BEGIN | len(4) + crc32(4) | ACK → 擦除 → READY |
-| 0x11 | DATA | offset(4) + data | ACK（每帧；落盘按 128 KB 批量） |
+| 0x11 | DATA | offset(4) + data(≤1024) | ACK（每帧；落盘按 128 KB 批量） |
 | 0x12 | END | crc32(4) | ACK / 校验失败 |
 | 0x13 | ABORT | — | 清状态，镜像头保持无效 |
 | 0x20 | READ | addr(4) + len(2) | 回读数据（联机校验） |
@@ -155,10 +155,11 @@ IDLE ──BEGIN{len,crc32}──► ERASING(ceil(len/128K) 扇区) ──READY�
 #define APP_BASE        0x08020000U
 #define APP_MAX_SECTORS 15U
 #define FLASH_SECTOR_SZ 0x00020000U
-#define BLOCK_SIZE      131072U     /* 128 KB，与擦除扇区等大 */
+#define STAGE_SIZE      8192U        /* 8 KB：DMA1_Stream1 循环接收暂存 */
+#define BLOCK_SIZE      131072U      /* 128 KB：编程块，与擦除扇区等大 */
 
-static uint8_t blk_buf[BLOCK_SIZE] __attribute__((aligned(32)));  /* AXI SRAM */
-static uint8_t fw_word[32] __attribute__((aligned(32)));
+static uint8_t stage_buf[STAGE_SIZE] __attribute__((aligned(32)));   /* DMA 目标 */
+static uint8_t block_buf[BLOCK_SIZE] __attribute__((aligned(32)));   /* 编程源 */
 
 /* 按镜像长度决定擦除扇区数：1..15 */
 uint32_t iap_sectors_for(uint32_t len)
@@ -219,7 +220,7 @@ bool iap_write_block(uint32_t addr, const uint8_t *data, uint32_t len)
 2. 128 KB 块 = 4096 个 Flash Word ≈ 409.6 ms 编程时间（最坏 819 ms）。块与扇区等大后，逻辑变为"擦一个扇区 → 收满 128 帧 → 整扇区编程 → ACK"，一块恰好对应一个扇区，重传与校验的粒度也落在扇区上。
 3. RAM 占用：`blk_buf` 128 KB 放在 AXI SRAM（0x24000000，共 512 KB，当前 RW/ZI 仅约 14 KB）；不要放 DTCM（128 KB 会被占满，且 DMA 不可访问）。
 4. 每块编程完成后可对 128 KB 做一次回读 CRC32（约 2–3 ms），在扇区粒度上立刻发现坏块，避免整个镜像传完才报错。
-5. 缓存：`HAL_FLASH_Program` 是 CPU 逐字写 Flash（`*dest = *src` 循环 8 次），CPU 读自身缓存天然一致，当前路径**不强制** Clean；保留一次 `SCB_CleanDCache_by_Addr()` 属低成本防御，若将来改为 DMA 接收则变为必须。回读校验前必须 `SCB_InvalidateDCache_by_Addr`，否则读到缓存中的旧 `0xFF`。
+5. 缓存：编程时 `HAL_FLASH_Program` 由 CPU 逐字写 Flash（`*dest = *src` 循环 8 次），CPU 读自身缓存天然一致，Clean 属防御性动作；但**接收改为 DMA 之后，从 `stage_buf` 拷到 `block_buf` 之前必须先 `SCB_InvalidateDCache_by_Addr()`**，否则读到缓存中的旧数据。回读校验前同样必须 Invalidate。
 6. 每次擦/写前清两个 Bank 的错误标志，避免一次失败连锁失败。
 7. 尾包不足 32 B 补 `0xFF`。
 
@@ -261,28 +262,42 @@ void boot_jump_to_app(void)
 
 ---
 
-## 7. 工程组织
+## 7. 工程组织（已落地）
 
-同一 Keil 工程两个 Target，共享 `Core/` 与 `myCode/`：
+采用两个独立 CubeMX 工程、共用同一套 `Drivers/`：
 
-| Target | IROM 起始 | IROM 大小 | `VECT_TAB_OFFSET` | 宏 |
+| 工程 | 目录 / 工程文件 | IROM 起始 | IROM 大小 | `VECT_TAB_OFFSET` |
 |---|---|---|---|---|
-| `Boot` | 0x08000000 | 0x20000 | 0x00000000 | `BOOT_BUILD` |
-| `App` | 0x08020000 | 0x1E0000 | 0x00020000 | `APP_BUILD` |
+| Boot | `BL/` → `BL/MDK-ARM/BL.uvprojx`（Target `BL`） | 0x08000000 | 0x20000 | 0x00000000 |
+| App | 仓库根 `Test.ioc` → `MDK-ARM/Test.uvprojx`（待改） | 0x08020000 | 0x1E0000 | 0x00020000 |
 
-- `VECT_TAB_OFFSET` 通过 `-D` 或 `main.h` 覆盖（`system_stm32h7xx.c` 已有 `#if !defined(VECT_TAB_OFFSET)`）。
-- 命令行：`UV4.exe -b Test.uvprojx -t "App" -j0 -o E:\keil_dbg\build_app.txt`。
-- 新增文件：
+Boot 侧已完成（`BL/myCode/Boot/`）：
 
+| 文件 | 职责 |
+|---|---|
+| `iap_flash.c/.h` | 全局扇区号 0–14 映射到 Bank1 扇区 1–7 / Bank2 扇区 0–7，擦除与 32 B 编程 |
+| `iap_image.c/.h` | 32 B 镜像头（`0x08020400`）、整包 CRC32 回读校验 |
+| `iap_uart.c/.h` | USART1 RX 由 `DMA1_Stream1` 循环写入 8 KB 暂存，主循环轮询 NDTR；TX 阻塞发送 |
+| `iap_protocol.c/.h` | 0xAA55 帧解析状态机、命令派发、128 KB 块落盘与"先落盘再 ACK"时序 |
+| `iap_crc.c/.h` | CRC16-CCITT-FALSE 与 CRC32 |
+| `boot.c/.h` | 镜像合法性检查、关中断/清 Cache/改 VTOR/跳 Reset_Handler |
+
+- 构建命令：`UV4.exe -b BL\MDK-ARM\BL.uvprojx -t BL -j0 -o E:\keil_dbg\build_bl.txt`
+- 当前体积：Code 47.9 KB，RAM 149.6 KB（128 KB 编程块 + 8 KB 暂存 + 栈/堆），全部位于 AXI SRAM。
+- Boot 镜像占据 `0x08000000–0x0800BEBF`，128 KB 扇区内余量充足。
+- **App 工程注入要求**：`0x08020400` 处预留 32 B 且内容为 `0xFF`（不能是 `0x00`，Flash 只能 1→0，否则镜像头无法在烧写后再写入）：
+
+```c
+__attribute__((used, section(".ARM.__at_0x08020400")))
+const uint8_t boot_hdr_reserved[32] = {
+    0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
+    0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
+    0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
+    0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF
+};
 ```
-myCode/Boot/iap_flash.c/.h      擦写封装 + 扇区映射
-myCode/Boot/iap_protocol.c/.h   帧解析、CRC16/CRC32
-myCode/Boot/iap_image.c/.h      镜像头读写与校验
-myCode/Boot/boot.c/.h           启动决策与跳转
-tools/iap_host.py               上位机升级工具
-```
 
-- Boot 体积预算：HAL + UART + Flash + 协议约 24–32 KB，128 KB 扇区余量充足。
+- App 侧 `VECT_TAB_OFFSET` 设为 `0x00020000`（`system_stm32h7xx.c` 已支持宏覆盖）。
 
 ---
 
@@ -334,10 +349,10 @@ tools/iap_host.py               上位机升级工具
 
 ## 11. 实施顺序
 
-1. **阶段 1**：建立 `Boot` / `App` 两个 Target，Boot 实现"直接跳 `0x08020000`"，先用 Keil 手动烧录 App 验证跳转与 VTOR。
-2. **阶段 2**：`iap_flash` 擦写 + 扇区映射，PC 脚本灌固定镜像并回读比对。
-3. **阶段 3**：协议层 PING/INFO/BEGIN/DATA/END + `iap_host.py`。
-4. **阶段 4**：镜像头、CRC 校验、失败恢复；掉电测试。
+1. **阶段 1 ✅**：`BL/` 工程已建立（CubeMX 生成，IROM 0x08000000/128 KB），跳转链路已实现；App 侧链接地址待改。
+2. **阶段 2 ✅**：`iap_flash` 擦写 + 扇区映射已实现，待上板用 PC 脚本灌固定镜像回读比对。
+3. **阶段 3 进行中**：协议层骨架已实现（PING/INFO/BEGIN/DATA/END/READ/REBOOT），待编写 `tools/iap_host.py` 联调。
+4. **阶段 4**：掉电恢复与失败重传的实测。
 5. **阶段 5**：看门狗、超时、压力测试。
 6. **阶段 6（可选）**：评估是否需要 A/B 双槽（跨 Bank）以获得回滚能力。
 
