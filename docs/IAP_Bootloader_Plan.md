@@ -866,3 +866,54 @@ cp -r Drivers BL/Drivers        # 或者用 CubeMX 打开 BL.ioc 生成一次
 ### 遗留观察点
 
 再次点击 CubeMX Generate 后，需要确认它不会为同一批源文件再追加一组 `../Drivers` 条目（同一路径重复登记）。若出现，删掉新增的那一组即可，其余保持一致。
+
+---
+
+## 26. 目录结构：App 与 BL 平级
+
+原先是 App 工程占用仓库根（`Core/`、`MDK-ARM/`、`myCode/`…），BL 在其子目录，两者不对称。现调整为两个平级工程：
+
+```
+Test_ZIT6_Bootloader/
+├── App/                    App 工程（CubeMX + Keil，Target: Test）
+│   ├── Core/  myCode/  Drivers/  Middlewares/
+│   ├── Test.ioc
+│   └── MDK-ARM/Test.uvprojx
+├── BL/                     Bootloader 工程（Target: BL）
+│   ├── Core/  myCode/Boot/  Drivers/（副本，gitignore）
+│   ├── BL.ioc
+│   └── MDK-ARM/BL.uvprojx
+├── tools/                  iap_host.py / iap_bench.py
+├── docs/                   本文档
+└── README.md
+```
+
+### 为什么搬迁不需要改工程文件
+
+`App/MDK-ARM/Test.uvprojx` 内部的所有路径（`../Core/Inc`、`../Drivers/...`、`../myCode/...`、`../Middlewares/...`）都是**相对 `MDK-ARM/` 的上一级**。整棵子树平移后，相对关系不变，因此工程文件一个字节都不用改。同理，`startup_stm32h743xx.s` 就在 `MDK-ARM/` 内，也未受影响。
+
+### 搬迁时遇到的锁
+
+Keil 正打开着 `Test.uvprojx`，`mv MDK-ARM App/MDK-ARM` 报 `Device or resource busy`。此时逐个子项移动可以成功，只有目录本身被占用：
+
+```bash
+mkdir -p App/MDK-ARM
+for f in MDK-ARM/*; do mv "$f" App/MDK-ARM/; done   # 逐个成功
+rmdir MDK-ARM                                      # 关掉 Keil 后即可删除
+```
+
+### 同步修改
+
+| 项 | 改动 |
+|---|---|
+| `.gitignore` | `MDK-ARM/Test/` → `App/MDK-ARM/Test/`；新增 `App/MDK-ARM/.vscode/`；去掉重复的 BL 段 |
+| `README.md` | 目录树、`cp -r App/Drivers BL/Drivers`、下载命令路径 |
+| `tools/iap_host.py` | 无需改动（端口与文件由命令行传入） |
+
+### 验证
+
+| 项目 | 结果 |
+|---|---|
+| App 在新位置编译 | `Test.axf` 0 Error 0 Warning |
+| 工程完整性 | 41 个文件项、`IROM(0x8020000-0x81FFFFF)`、`VECT_TAB_OFFSET=0x00020000` 均保持不变 |
+| git | 1658 个 rename，无编译产物混入 |

@@ -18,8 +18,8 @@
 [Oo]ut/
 
 # Keil target output and generated VS Code config
-MDK-ARM/Test/
-MDK-ARM/.vscode/
+App/MDK-ARM/Test/
+App/MDK-ARM/.vscode/
 
 # Compiler and linker outputs
 *.o
@@ -98,10 +98,6 @@ $RECYCLE.BIN/
 
 # WorkBuddy local workspace data
 .workbuddy/
-
-# BL bootloader project build output
-BL/MDK-ARM/BL/
-BL/MDK-ARM/.vscode/
 
 # BL bootloader project build output
 BL/MDK-ARM/BL/

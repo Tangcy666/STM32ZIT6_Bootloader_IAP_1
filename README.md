@@ -20,16 +20,26 @@
 ## 2. 目录
 
 ```
-BL/                    Bootloader（独立 CubeMX 工程，Target: BL）
+App/                   App 工程（与 BL 同级，独立 CubeMX 工程，Target: Test）
+  Core/                CubeMX 生成区（含 app_bootcmd.c）
+  myCode/              业务代码（Hardware / Software）
+  Drivers/ Middlewares/
+  MDK-ARM/             Test.uvprojx
+  Test.ioc
+BL/                    Bootloader 工程（独立 CubeMX 工程，Target: BL）
   Core/                CubeMX 生成区
   myCode/Boot/         boot.c / boot_led.c / boot_wdg.c / iap_*.c
   Drivers/             库副本（CubeMX 生成，83 MB，已 gitignore）
-Core/ MDK-ARM/         App（现有示例工程，Target: Test）
+  BL.ioc
+  MDK-ARM/             BL.uvprojx
 tools/                 iap_host.py（下载/握手）、iap_bench.py（测速）
 docs/                  设计与实测文档
 ```
 
-> 新克隆仓库后，若 `BL/Drivers/` 不存在，执行 `cp -r Drivers BL/Drivers`，或用 CubeMX 打开 `BL/BL.ioc` 生成一次。
+两个工程完全平级、互不引用；`App/` 内的 `../Core`、`../Drivers`、`../myCode`、`../Middlewares`
+都是相对 `App/MDK-ARM/` 的路径，因此搬迁目录不影响工程文件。
+
+> 新克隆仓库后，若 `BL/Drivers/` 不存在，执行 `cp -r App/Drivers BL/Drivers`（两工程用同一版本 HAL），或用 CubeMX 打开 `BL/BL.ioc` 生成一次。
 
 ---
 
@@ -111,7 +121,7 @@ Bootloader 跳转前会把时钟树恢复为复位态（HSI 64 MHz、PLL 关闭�
 
 在 App 里加入命令监听，收到 `CMD 0x40` 后写请求标志并软复位，Bootloader 启动时消费该标志并驻留升级模式。
 
-可直接复制本仓库的 `Core/Src/app_bootcmd.c` + `Core/Inc/app_bootcmd.h`（约 120 行，不依赖其它模块），并在主循环的回显/收包路径调用：
+可直接复制本仓库的 `App/Core/Src/app_bootcmd.c` + `App/Core/Inc/app_bootcmd.h`（约 120 行，不依赖其它模块），并在主循环的回显/收包路径调用：
 
 ```c
 AppBootCmd_Feed(rx_buf, rx_len);   /* 命中 CMD_ENTER_BOOT 时写标志并 NVIC_SystemReset()，不返回 */
@@ -142,7 +152,7 @@ fromelf --bin --output ".\Test\Test.bin" ".\Test\Test.axf"
 ```bash
 python tools/iap_host.py --port COM3 ping
 python tools/iap_host.py --port COM3 enter-boot        # App 运行中也能切入
-python tools/iap_host.py --port COM3 download path/to/app.hex --reboot
+python tools/iap_host.py --port COM3 download App/MDK-ARM/Test/Test.hex --reboot
 ```
 
 工具会：按镜像长度计算扇区数 → 擦除 → 每帧 2 KB 传输并逐帧 ACK → 回读整包 CRC32 → 写 32 B 镜像头 → 重启。
