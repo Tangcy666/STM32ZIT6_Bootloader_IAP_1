@@ -23,9 +23,12 @@
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
                                 CornerRadius="6">
+                            <!-- CanContentScroll=False 让滚动单位从"行"变成像素，
+                                 这是平滑滚动的前提；滚轮的实际缓动在代码里接管 -->
                             <ScrollViewer x:Name="PART_ContentHost"
                                           Margin="{TemplateBinding Padding}"
                                           VerticalAlignment="Stretch"
+                                          CanContentScroll="False"
                                           VerticalScrollBarVisibility="{TemplateBinding VerticalScrollBarVisibility}"
                                           HorizontalScrollBarVisibility="{TemplateBinding HorizontalScrollBarVisibility}" />
                         </Border>

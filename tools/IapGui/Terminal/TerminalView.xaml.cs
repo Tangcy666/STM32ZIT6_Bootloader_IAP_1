@@ -39,6 +39,16 @@ public partial class TerminalView : UserControl
     private readonly ObservableCollection<QuickCommand> _quick = new();
     private readonly DispatcherTimer _flushTimer;
     private readonly DispatcherTimer _errTimer;
+    private readonly DispatcherTimer _wheelTimer;
+
+    /// <summary>接收区内部的 ScrollViewer，用于像素级滚动与跟随状态判断。</summary>
+    private ScrollViewer? _rxScroll;
+
+    /// <summary>滚轮缓动的目标偏移。</summary>
+    private double _wheelTarget;
+
+    /// <summary>是否跟随末尾。用户手动向上滚动后置 false，滚回底部自动恢复。</summary>
+    private bool _followTail = true;
 
     private SerialTerminal? _term;
     private Encoding _enc = new UTF8Encoding(false);
@@ -88,7 +98,26 @@ public partial class TerminalView : UserControl
         _errTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _errTimer.Tick += (_, _) => { TxtSendError.Text = ""; _errTimer.Stop(); };
 
+        // 滚轮缓动：16 ms 一帧，逐帧逼近目标偏移
+        _wheelTimer = new DispatcherTimer(DispatcherPriority.Input)
+        {
+            Interval = TimeSpan.FromMilliseconds(16),
+        };
+        _wheelTimer.Tick += OnWheelTick;
+
+        Loaded += OnLoaded;
+
         UpdateCounts();
+    }
+
+    /// <summary>模板加载后才能取到内部的 ScrollViewer，因此在这里挂滚动相关事件。</summary>
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        _rxScroll = TxtRx.Template.FindName("PART_ContentHost", TxtRx) as ScrollViewer;
+        if (_rxScroll is null) return;
+
+        TxtRx.PreviewMouseWheel += OnRxMouseWheel;
+        _rxScroll.ScrollChanged += OnRxScrollChanged;
     }
 
     // ---------------------------------------------------------------- 通道绑定
@@ -134,6 +163,9 @@ public partial class TerminalView : UserControl
         _rxBytes = 0;
         _trimNotified = false;
         TxtTrimHint.Visibility = Visibility.Collapsed;
+        _followTail = true;
+        _wheelTarget = 0;
+        _wheelTimer.Stop();
         UpdateCounts();
     }
 
@@ -174,7 +206,7 @@ public partial class TerminalView : UserControl
         _atLineStart = sb[^1] == '\n';
 
         EnforceCap();
-        if (ChkAutoScroll.IsChecked == true) TxtRx.ScrollToEnd();
+        if (ChkAutoScroll.IsChecked == true && _followTail) ScrollToTail();
         UpdateCounts();
     }
 
@@ -291,7 +323,7 @@ public partial class TerminalView : UserControl
         _shownChars = sb.Length;
         _atLineStart = sb[^1] == '\n';
 
-        if (ChkAutoScroll.IsChecked == true) TxtRx.ScrollToEnd();
+        if (ChkAutoScroll.IsChecked == true && _followTail) ScrollToTail();
     }
 
     // ---------------------------------------------------------------- 发送
@@ -492,7 +524,7 @@ public partial class TerminalView : UserControl
         TxtRx.AppendText(sb.ToString());
         _shownChars += sb.Length;
         EnforceCap();
-        if (ChkAutoScroll.IsChecked == true) TxtRx.ScrollToEnd();
+        if (ChkAutoScroll.IsChecked == true && _followTail) ScrollToTail();
     }
 
     /// <summary>
@@ -548,6 +580,70 @@ public partial class TerminalView : UserControl
         TxtSendError.Text = msg;
         _errTimer.Stop();
         if (msg.Length > 0) _errTimer.Start();
+    }
+
+    // ---------------------------------------------------------------- 平滑滚动
+
+    private void OnRxMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_rxScroll is null) return;
+        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) return;   // Shift 留给横向滚动
+
+        e.Handled = true;                    // 接管默认的"一次跳几行"
+
+        // 每格约 2 行高度，并随字号缩放；默认步进是 3 行，字号大时跳变更明显
+        double step = Math.Max(28, TxtRx.FontSize * 2.4);
+        double target = _rxScroll.VerticalOffset - e.Delta / 120.0 * step;
+        _wheelTarget = Math.Clamp(target, 0, Math.Max(0, _rxScroll.ScrollableHeight));
+
+        if (!_wheelTimer.IsEnabled) _wheelTimer.Start();
+    }
+
+    private void OnWheelTick(object? sender, EventArgs e)
+    {
+        if (_rxScroll is null)
+        {
+            _wheelTimer.Stop();
+            return;
+        }
+
+        double diff = _wheelTarget - _rxScroll.VerticalOffset;
+        if (Math.Abs(diff) <= 0.5)
+        {
+            _rxScroll.ScrollToVerticalOffset(_wheelTarget);
+            _wheelTimer.Stop();
+            return;
+        }
+
+        // 指数逼近：每帧吃掉剩余距离的 35%，约 6 帧（100 ms）到位。
+        // 这样滚轮是连续位移，而不是一帧跳一个固定距离。
+        _rxScroll.ScrollToVerticalOffset(_rxScroll.VerticalOffset + diff * 0.35);
+    }
+
+    private void OnRxScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (_rxScroll is null) return;
+
+        // 距底部 2 px 内视为"贴在末尾"，新数据到达时继续自动跟随；
+        // 用户向上翻看历史后停在那里，不再被新数据拽回底部。
+        _followTail = _rxScroll.ScrollableHeight - _rxScroll.VerticalOffset <= 2;
+    }
+
+    /// <summary>
+    /// 滚到末尾。物理滚动模式下必须操作内部 ScrollViewer：
+    /// TextBox.ScrollToEnd() 是按行/字符定位的，在像素模式下不跟手。
+    /// </summary>
+    private void ScrollToTail()
+    {
+        if (_rxScroll is not null)
+        {
+            _rxScroll.ScrollToEnd();
+            _wheelTarget = _rxScroll.ScrollableHeight;
+        }
+        else
+        {
+            TxtRx.ScrollToEnd();
+        }
     }
 
     // ---------------------------------------------------------------- 接收区操作
@@ -637,6 +733,30 @@ public partial class TerminalView : UserControl
     }
 
     internal void DebugSetHexView(bool on) => SetHexView(on);
+
+    /// <summary>直接注入接收数据，绕过串口，用于离线验证界面行为。</summary>
+    internal void DebugFeed(byte[] data)
+    {
+        _rxQueue.Enqueue((data, DateTime.Now));
+
+        // 离线自检没有串口连接，Attach 不会被调用，刷新定时器需要在这里兜起来
+        if (!_flushTimer.IsEnabled) _flushTimer.Start();
+    }
+
+    /// <summary>模拟滚轮：正数向下、负数向上，走与真实滚轮相同的缓动路径。</summary>
+    internal void DebugWheel(int notches)
+    {
+        if (_rxScroll is null) return;
+
+        double step = Math.Max(28, TxtRx.FontSize * 2.4);
+        _wheelTarget = Math.Clamp(_rxScroll.VerticalOffset + notches * step,
+                                  0, Math.Max(0, _rxScroll.ScrollableHeight));
+        if (!_wheelTimer.IsEnabled) _wheelTimer.Start();
+    }
+
+    internal double DebugVerticalOffset => _rxScroll?.VerticalOffset ?? -1;
+    internal double DebugScrollableHeight => _rxScroll?.ScrollableHeight ?? -1;
+    internal bool DebugFollowTail => _followTail;
 
     /// <summary>切换编码下拉项，返回切换后的编码名（用于确认 GBK provider 已注册）。</summary>
     internal string DebugSetEncoding(int index)

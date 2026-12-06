@@ -100,6 +100,13 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(new Action(() => _ = RunTerminalAutoTestAsync(termPort)),
                 System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         }
+
+        // 接收区滚动自检：IAPGUI_SCROLLTEST=1，结果写入 IAPGUI_SCROLLTEST_OUT
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("IAPGUI_SCROLLTEST")))
+        {
+            Dispatcher.BeginInvoke(new Action(() => _ = RunScrollAutoTestAsync()),
+                System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
     }
 
     /// <summary>自检：连接 → 下载 → 重启，结论落盘后退出。用于验证 GUI 的真实代码路径。</summary>
@@ -233,6 +240,82 @@ public partial class MainWindow : Window
 
     private static string Escape(string s) =>
         s.Replace("\r", "\\r").Replace("\n", "\\n");
+
+    /// <summary>
+    /// 接收区滚动自检（离线，不占用串口）：
+    /// 注入数据填满 → 采样一次滚轮的偏移序列（验证是逐帧缓动）→ 验证手动翻看后不被拉回 → 验证滚回底部后恢复跟随。
+    /// </summary>
+    private async Task RunScrollAutoTestAsync()
+    {
+        var lines = new List<string>();
+        try
+        {
+            if (_mode != Mode.Terminal) ApplyMode(Mode.Terminal);
+            await Task.Delay(300);
+
+            // 1) 灌 40 行，使接收区可滚动
+            for (int i = 0; i < 40; i++)
+            {
+                TermView.DebugFeed(System.Text.Encoding.UTF8.GetBytes(
+                    $"LINE-{i:00} 0123456789 abcdefghij\r\n"));
+                await Task.Delay(30);
+            }
+            await Task.Delay(400);
+
+            lines.Add($"scrollable = {TermView.DebugScrollableHeight:F1}");
+            lines.Add($"text_len = {TermView.DebugReceived.Length}");
+            lines.Add($"at_bottom = {(Math.Abs(TermView.DebugScrollableHeight - TermView.DebugVerticalOffset) <= 2)}");
+
+            // 2) 一次滚轮，采样偏移序列
+            double before = TermView.DebugVerticalOffset;
+            TermView.DebugWheel(-1);
+
+            var samples = new List<double>();
+            for (int i = 0; i < 12; i++)
+            {
+                samples.Add(Math.Round(before - TermView.DebugVerticalOffset, 1));
+                await Task.Delay(16);
+            }
+            lines.Add("wheel_deltas = " + string.Join(", ", samples));
+
+            int distinct = samples.Distinct().Count();
+            lines.Add($"distinct_steps = {distinct} (>2 表示逐帧缓动)");
+
+            // 3) 向上多滚几格，再喂新数据，位置应保持
+            TermView.DebugWheel(-6);
+            await Task.Delay(400);
+            double mid = TermView.DebugVerticalOffset;
+            lines.Add($"follow_tail_after_scroll_up = {TermView.DebugFollowTail}");
+
+            TermView.DebugFeed(System.Text.Encoding.UTF8.GetBytes("AFTER-SCROLL\r\n"));
+            await Task.Delay(500);
+            lines.Add($"offset_kept = {(Math.Abs(TermView.DebugVerticalOffset - mid) < 3)}");
+
+            // 4) 滚回底部，恢复跟随
+            TermView.DebugWheel(+60);
+            await Task.Delay(600);
+            lines.Add($"back_to_bottom = {(Math.Abs(TermView.DebugScrollableHeight - TermView.DebugVerticalOffset) <= 2)}");
+            lines.Add($"follow_tail_restored = {TermView.DebugFollowTail}");
+
+            TermView.DebugFeed(System.Text.Encoding.UTF8.GetBytes("TAIL-FOLLOW\r\n"));
+            await Task.Delay(400);
+            lines.Add($"follows_new_data = {(Math.Abs(TermView.DebugScrollableHeight - TermView.DebugVerticalOffset) <= 2)}");
+
+            lines.Add("result=OK");
+        }
+        catch (Exception ex)
+        {
+            lines.Add($"result=FAIL {ex.Message}");
+        }
+        finally
+        {
+            string outPath = Environment.GetEnvironmentVariable("IAPGUI_SCROLLTEST_OUT")
+                             ?? Path.Combine(Path.GetTempPath(), "iapgui_scrolltest.txt");
+            try { File.WriteAllLines(outPath, lines); } catch { }
+            await Task.Delay(300);
+            Application.Current.Shutdown();
+        }
+    }
 
 
     /// <summary>

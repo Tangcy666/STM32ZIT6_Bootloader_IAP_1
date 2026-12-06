@@ -17,7 +17,7 @@ dist/
 ```
 
 **前提**：目标机器装 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)（一次性，约 60 MB）。
-分发时把整个 `dist/` 拷过去即可，共约 433 KB。
+分发时把整个 `dist/` 拷过去即可，共约 437 KB。
 
 ## 从源码构建
 
@@ -96,6 +96,16 @@ rm -f dist/*.pdb
 `%LOCALAPPDATA%\IapGui\settings.json` 保存 `LastMode` / `Port` / `Baud`，退出与切换时写入。
 
 **启动不自动连接**，只恢复这三项配置；配置损坏或非法值静默回落到默认。
+
+## 接收区滚动
+
+默认 `TextBox` 是按行滚动、滚轮一次跳多行，观感上"一帧一帧"。这里做了三处改动：
+
+- 模板里的 `PART_ContentHost` 设 `CanContentScroll="False"`，把滚动单位从"行"换成像素；
+- 接管 `PreviewMouseWheel`，每格约 2 行高度（随字号缩放），用 16 ms 定时器逐帧逼近目标，约 100 ms 到位；
+- 维护 `_followTail`：距底部 2 px 内才自动跟随末尾，用户向上翻看历史时不会被新数据拽回，滚回底部自动恢复。
+
+阈值说明：`ScrollToEnd()` 是按行/字符定位的，像素模式下必须操作内部 `ScrollViewer.ScrollToEnd()`，否则不跟手。
 
 ## 设置
 
