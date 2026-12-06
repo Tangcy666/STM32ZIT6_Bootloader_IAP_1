@@ -38,7 +38,9 @@
 
 ```
 App/                   App 工程（独立 CubeMX 工程，Target: Test）
-  Core/                CubeMX 生成区（含 app_bootcmd.c）
+  Core/                CubeMX 生成区
+    Src/iap_app_port.c 普通工程接入本 BL 的唯一必备文件（镜像头标记 + VTOR）
+    Src/app_bootcmd.c  可选的运行期切升级命令监听
   myCode/              业务代码（Hardware / Software）
   Drivers/ Middlewares/
   MDK-ARM/             Test.uvprojx
@@ -177,16 +179,25 @@ python tools/iap_bench.py --port COM7 --sizes 64,128,512
 
 以下步骤适用于任意基于 CubeMX 生成的 STM32 工程，使其可被本 Bootloader 加载。
 
-### 4.1 修改链接基址
+### 4.1 第一步：加入 `iap_app_port.c`（唯一的必备文件）
+
+把 [`App/Core/Src/iap_app_port.c`](App/Core/Src/iap_app_port.c) 复制到你的工程，加入 Keil 工程即可。**不需要修改 `main.c` 或任何 CubeMX 生成的文件。**
+
+该文件承担两项必要职责：
+
+| 职责 | 实现方式 | 省掉的步骤 |
+|---|---|---|
+| 在 `0x08020400` 放置 32 B `"KEIL"` 标记 | `__attribute__((used, section(".ARM.__at_0x08020400")))` | 不再需要手工往 `main.c` 粘贴数组 |
+| 在 `main()` 之前设置 `SCB->VTOR` | `__attribute__((constructor))` | 不再需要在 Keil 里加 `VECT_TAB_OFFSET`/`USER_VECT_TAB_ADDRESS` 宏 |
+
+构造函数在 C 库初始化阶段（`__rt_entry`）执行，早于 `main()`，因此 `SystemClock_Config()` 与任何中断发生前 VTOR 已指向 `0x08020000`。
+
+> 若工程使用 AC5 而非 AC6，需把 `.ARM.__at_0x08020400` 改为 `__attribute__((at(0x08020400)))`。
+> 若链接脚本未展开 `.init_array` 段（罕见），构造函数不会执行，此时应改用 4.2 节的宏定义方式。
+
+### 4.2 第二步：修改链接基址
 
 链接基址配置错误会导致跳转后立即触发 HardFault。
-
-CubeMX → `Project Manager` → `Linker Settings`：
-
-```
-Minimum Heap Size / Stack 保持不变
-Minimum Stack Size        ≥ 0x800（建议值）
-```
 
 Keil（`Options for Target → Target`）：
 
@@ -194,54 +205,14 @@ Keil（`Options for Target → Target`）：
 |---|---|
 | IROM1 Start | `0x08020000` |
 | IROM1 Size | `0x1E0000`（1920 KB） |
-| IRAM1 | 按芯片实际配置，通常 `0x20000000` 起 128 KB |
-| IRAM2 | 使用 AXI SRAM 时为 `0x24000000` 起 512 KB |
 
-`BL.uvprojx` 中将基址写于 `<Cpu>` 行：`IROM(0x8020000-0x81FFFFF)`。
+IRAM 配置保持芯片原有设置，无需改动。CubeMX 侧 `Minimum Stack Size` 建议 ≥ `0x800`。
 
-### 4.2 配置向量表
+参考：本仓库 `App/MDK-ARM/Test.uvprojx` 中写为 `IROM(0x8020000-0x81FFFFF)`。
 
-CubeMX 生成的 `system_stm32h7xx.c` 中，该赋值被宏包裹：
+> **备用方案**（不加入 `iap_app_port.c` 时）：需在 `main.c` 的 `USER CODE BEGIN 0` 自建数组、并在 Keil `C/C++ → Define` 加 `VECT_TAB_OFFSET=0x00020000,USER_VECT_TAB_ADDRESS`。这需要改两个文件、注意不要在多个 `.c` 中包含该数组定义（会触发 `L6200E multiply defined`）。
 
-```c
-#if defined(USER_VECT_TAB_ADDRESS)
-  SCB->VTOR = FLASH_BANK1_BASE | VECT_TAB_OFFSET;
-#endif
-```
-
-`USER_VECT_TAB_ADDRESS` 默认处于注释状态，须在 Keil `Options for Target → C/C++ → Define` 中添加：
-
-```
-VECT_TAB_OFFSET=0x00020000,USER_VECT_TAB_ADDRESS
-```
-
-> 未定义该宏时，经 Bootloader 跳转仍可运行（跳转前已设置 VTOR），但使用调试器直接启动 App 时向量表指向错误位置。因此该项为必需配置。
-
-### 4.3 预留镜像头并写入 KEIL 标记
-
-`0x08020400` 处的 32 B 槽位须由 App 自身占用并填充 `"KEIL"`。在 `main.c` 的 `USER CODE BEGIN 0` 段加入：
-
-```c
-/* 0x08020400 的 32 B 镜像头槽位：编译进镜像时写入 "KEIL"（0x4C49454B），
-   表示该镜像由调试器直接烧录，Bootloader 仅校验向量表即放行；
-   经串口 IAP 安装时，Bootloader 会先将该 32 B 清为 0xFF，再写入 IMAP 头。 */
-__attribute__((used, section(".ARM.__at_0x08020400")))
-const uint8_t boot_hdr_reserved[32] =
-{
-    0x4B, 0x45, 0x49, 0x4C,     /* "KEIL" */
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
-};
-```
-
-注意事项：
-
-- `__attribute__((used))` 不可省略，否则未被引用的常量数组会被链接器丢弃；
-- 绝对地址段 `.ARM.__at_0x08020400` 适用于 AC6（ARMCLANG）；AC5 应使用 `__attribute__((at(0x08020400)))`；
-- 除前 4 字节外须保持 `0xFF`，且不得被其它代码占用。Flash 位只能由 1 变为 0，写入错误的位无法恢复。
-
-### 4.4 保证时钟与外设自洽
+### 4.3 保证时钟与外设自洽
 
 Bootloader 在跳转前会将时钟树恢复为复位状态（HSI 64 MHz、PLL 关闭），并复位其使用过的外设。因此 App 须满足：
 
@@ -249,7 +220,7 @@ Bootloader 在跳转前会将时钟树恢复为复位状态（HSI 64 MHz、PLL �
 - 自行初始化全部外设（USART、DMA、TIM 等），不得依赖 Bootloader 遗留的配置；
 - 若使用 IWDG，须由 App 自行初始化并喂狗。Bootloader 不会在跳转前启动看门狗。
 
-### 4.5 支持运行期间切换升级模式（可选）
+### 4.4 支持运行期间切换升级模式（可选）
 
 在 App 中增加命令监听：收到 `CMD 0x40` 后写入请求标志并触发软复位，Bootloader 启动时读取该标志并驻留升级模式。
 
@@ -269,7 +240,7 @@ AppBootCmd_Feed(rx_buf, rx_len);   /* 命中 CMD_ENTER_BOOT 时写标志并 NVIC
 
 > 该标志不可置于 AXI SRAM：AXI SRAM 为 cacheable 区域，调试器或 DMA 写入可能被 D-Cache 掩盖。
 
-### 4.6 生成镜像并下载
+### 4.5 生成镜像并下载
 
 Keil `Options for Target → Output` 中勾选 **Create HEX File**（工程默认已启用）。构建后在输出目录生成 `xxx.hex`。如需 `.bin`，在 `User → After Build` 中添加：
 
@@ -289,17 +260,16 @@ python tools/iap_host.py --port COM3 download App/MDK-ARM/Test/Test.hex --reboot
 
 工具执行顺序：按镜像长度计算扇区数 → 擦除 → 以 2 KB 为单位逐帧传输并确认 → 回读整包计算 CRC32 → 写入 32 B 镜像头 → 重启。
 
-### 4.7 接入检查清单
+### 4.6 接入检查清单
 
 | # | 检查项 | 不满足的后果 |
 |---|---|---|
 | 1 | IROM 起始 `0x08020000`，大小 ≤ `0x1E0000` | 跳转即 HardFault（`CFSR=0x20000`，`PC=0`） |
-| 2 | 定义 `VECT_TAB_OFFSET=0x00020000,USER_VECT_TAB_ADDRESS` | 调试器直接启动时中断跳转异常 |
-| 3 | `0x08020400` 存在 32 B `"KEIL"` 标记且带 `used` | 调试器烧录后设备停留 Boot 模式不启动 |
-| 4 | `SystemClock_Config()` 自包含，不依赖既有时钟 | 进入 `Error_Handler()` 或时钟异常 |
-| 5 | 镜像 ≤ 1.92 MB | 下载被 `BEGIN` 拒绝（`NAK 0x01`） |
-| 6 | 串口波特率 460800（含透传模块） | 握手无响应或数据乱码 |
-| 7 | 未占用 `0x2001FFF0`（若使用 DTCM 顶部） | 运行期间切换升级功能失效 |
+| 2 | 已加入 `iap_app_port.c`：`0x08020400` 有 32 B `"KEIL"`，且 VTOR 被设为 `0x08020000` | 调试器烧录后设备停留 Boot 模式，或中断跳转异常 |
+| 3 | `SystemClock_Config()` 自包含，不依赖既有时钟 | 进入 `Error_Handler()` 或时钟异常 |
+| 4 | 镜像 ≤ 1.92 MB | 下载被 `BEGIN` 拒绝（`NAK 0x01`） |
+| 5 | 串口波特率 460800（含透传模块） | 握手无响应或数据乱码 |
+| 6 | 未占用 `0x2001FFF0`（若使用 DTCM 顶部） | 运行期间切换升级功能失效 |
 
 ---
 
@@ -333,7 +303,7 @@ python tools/iap_bench.py --port COM3 --sizes 64,512   # 分尺寸测速
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | 跳转后 `CFSR=0x00020000`、`PC=0` | 跳转代码写成 `__set_MSP(); func();`，AC6 在切换栈指针后仍从新栈读取函数指针 | 改用单段汇编 `msr msp / dsb / isb / cpsie i / bx`（参见 `BL/myCode/Boot/boot.c`） |
-| 调试器烧录后 App 不启动、串口无输出 | 镜像头缺少 `"KEIL"` 标记 | 按 4.3 节添加预留数组 |
+| 调试器烧录后 App 不启动、串口无输出 | 镜像头缺少 `"KEIL"` 标记 | 按 4.1 节加入 `iap_app_port.c` |
 | IAP 下载返回 `NAK 0x01` | 镜像超过 1.92 MB，或帧负载与固件 `IAP_DATA_MAX` 不匹配 | 检查镜像大小与 `IAP_PAYLOAD_MAX`/`IAP_DATA_MAX` |
 | 设备周期性复位（约 0.8 s 一次） | 跳转清理逻辑执行了全外设复位，导致 PWR 电压档位恢复默认 | 仅复位 Bootloader 使用过的外设，且须在降频之后执行 |
 | 升级后 App 卡死或复位循环 | App 镜像不完整，或 CRC 校验未通过 | 重新下载；用 `READ 0x08020400` 确认镜像头为 `IMAP` |

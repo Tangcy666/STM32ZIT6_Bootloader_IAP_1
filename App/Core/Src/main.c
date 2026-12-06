@@ -63,23 +63,8 @@ static void MPU_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/* 0x08020400 处的 32 B 镜像头槽位。
- * 编译进镜像时写入 "KEIL" 魔数（0x4C49454B），表示"本镜像由调试器直烧"，
- * Bootloader 见到该魔数只做向量表合法性检查即放行；
- * 若走串口 IAP 下载，Bootloader 会在落盘时把头区强制清成 0xFF，再写入真正的 IMAP 头。
- * 注意：这 32 B 必须是可编程状态，不能被代码占用。 */
-__attribute__((used, section(".ARM.__at_0x08020400")))
-const uint8_t boot_hdr_reserved[32] =
-{
-    0x4B, 0x45, 0x49, 0x4C,     /* "KEIL" */
-    0xFF, 0xFF, 0xFF, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF
-};
+/* 镜像头槽位与 VTOR 设置已移到 iap_app_port.c，普通工程只需加入该文件即可，
+ * 不必在此处保留任何 IAP 相关代码。 */
 
 /* USER CODE END 0 */
 

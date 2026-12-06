@@ -105,7 +105,26 @@ REBOOT
 
 ---
 
-## 6. 移植到其它客户端的检查点
+## 6. App 侧接入（最小步骤）
+
+普通工程接入本 Bootloader 只需两步，无需修改 `main.c` 或 CubeMX 生成代码：
+
+1. 把 `App/Core/Src/iap_app_port.c` 复制进工程并加入 Keil；
+2. Keil `Options for Target → Target`：IROM1 Start `0x08020000`，Size `0x1E0000`。
+
+`iap_app_port.c` 内含两项必要配置：
+
+| 项 | 实现 | 说明 |
+|---|---|---|
+| 镜像头标记 | `__attribute__((used, section(".ARM.__at_0x08020400")))` 的 32 B 数组，首 4 B 为 `"KEIL"` | Bootloader 据此放行调试器直烧的镜像，只做向量表检查 |
+| 向量表基址 | `__attribute__((constructor))` 中写 `SCB->VTOR = 0x08020000` | 在 `main()` 之前执行，替代 `VECT_TAB_OFFSET` 宏 |
+
+> `const` 在 C 中默认是外部链接，因此该数组**不可**放在头文件里被多个 `.c` 包含，
+> 否则链接报 `L6200E: Symbol multiply defined`（已实测）。
+
+---
+
+## 7. 移植到其它客户端的检查点
 
 1. CRC16 必须用 CCITT-FALSE，注意是 `0x1021` 且初值 `0xFFFF`（不是 XMODEM 的 `0x0000`）；
 2. CRC32 是标准 IEEE（反射多项式 `0xEDB88320`，初值 `0xFFFFFFFF`，结果取反）；
