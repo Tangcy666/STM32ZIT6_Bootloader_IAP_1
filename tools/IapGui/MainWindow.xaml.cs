@@ -1,9 +1,12 @@
 ﻿using System.IO;
+using System.IO.Ports;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using IapGui.Iap;
+using IapGui.Settings;
+using IapGui.Terminal;
 using Microsoft.Win32;
 
 namespace IapGui;
@@ -11,14 +14,28 @@ namespace IapGui;
 /// <summary>
 /// 主窗口逻辑。所有耗时操作都在 Task.Run 里执行，
 /// UI 更新统一通过 Progress / Dispatcher 回到主线程。
+///
+/// 串口所有权：<see cref="_port"/> 由本窗口创建并关闭。
+/// 两种功能页只是在该端口上换用不同的读取模型：
+///   Download 用 <see cref="IapClient"/>（同步请求-应答，发帧前清空接收缓冲）；
+///   Terminal 用 <see cref="SerialTerminal"/>（轮询读取，不丢字节）。
+/// 切换时只停/启读循环，**端口始终打开**，因此不会出现"断开-重连"。
 /// </summary>
 public partial class MainWindow : Window
 {
+    private enum Mode { Download, Terminal }
+
+    private SerialPort? _port;
     private IapClient? _dev;
+    private SerialTerminal? _term;
     private CancellationTokenSource? _cts;
     private byte[]? _image;
     private string? _imagePath;
     private bool _busy;
+    private Mode _mode = Mode.Download;
+
+    /// <summary>界面偏好。构造时读取，切换与关闭时写回。</summary>
+    private readonly AppSettings _settings = AppSettings.Load();
 
     private static readonly Brush BgDim = new SolidColorBrush(Color.FromRgb(0x96, 0x9B, 0xA3));
     private static readonly Brush BgOk = new SolidColorBrush(Color.FromRgb(0x4E, 0xBE, 0x78));
@@ -33,12 +50,16 @@ public partial class MainWindow : Window
         BgDim.Freeze(); BgOk.Freeze(); BgWarn.Freeze(); BgErr.Freeze();
         BgAccent.Freeze(); BgText.Freeze();
 
-        CmbBaud.ItemsSource = new[] { "460800", "115200", "230400", "921600" };
-        CmbBaud.SelectedIndex = 0;
+        // 波特率两功能共用。默认 460800，与固件下载所用速率一致。
+        string[] bauds = { "460800", "115200", "230400", "921600", "57600", "9600" };
+        CmbBaud.ItemsSource = bauds;
+        int baudIdx = Array.IndexOf(bauds, _settings.Baud.ToString());
+        CmbBaud.SelectedIndex = baudIdx >= 0 ? baudIdx : 0;
 
         CaptureIfRequested();
-        RefreshPorts();
-        SetConnected(false);
+        RefreshPorts(_settings.Port);
+        ApplyMode(_settings.LastMode == "Terminal" ? Mode.Terminal : Mode.Download);
+        SetConnected(false);      // 记住配置但不自动连接，避免启动即占用串口
         Log("就绪。选择串口后点击「连接」。", BgDim);
 
         // 支持把 .hex/.bin 拖到 exe 图标上，或作为命令行参数传入
@@ -61,6 +82,14 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(new Action(() => _ = RunAutoTestAsync(testPort)),
                 System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         }
+
+        // 串口终端自检：IAPGUI_TERMTEST=<port>，结果写入 IAPGUI_TERMTEST_OUT
+        string? termPort = Environment.GetEnvironmentVariable("IAPGUI_TERMTEST");
+        if (!string.IsNullOrEmpty(termPort))
+        {
+            Dispatcher.BeginInvoke(new Action(() => _ = RunTerminalAutoTestAsync(termPort)),
+                System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
     }
 
     /// <summary>自检：连接 → 下载 → 重启，结论落盘后退出。用于验证 GUI 的真实代码路径。</summary>
@@ -69,6 +98,14 @@ public partial class MainWindow : Window
         var lines = new List<string>();
         try
         {
+            // 自检走下载路径。若上次停在终端页，先切回；直接改状态而不 SaveSettings，
+            // 避免自动化跑一遍就把用户的功能选择改掉。
+            if (_mode != Mode.Download)
+            {
+                if (IsConnected()) Disconnect();
+                ApplyMode(Mode.Download);
+            }
+
             var ports = (CmbPort.ItemsSource as string[])?.ToList() ?? new List<string>();
             int idx = ports.IndexOf(port);
             if (idx < 0) throw new Exception($"端口 {port} 不在列表 {string.Join(",", ports)}");
@@ -101,6 +138,91 @@ public partial class MainWindow : Window
             Application.Current.Shutdown();
         }
     }
+
+    /// <summary>
+    /// 串口终端自检：切到终端页 → 连接 → 文本收发 → HEX 发送 → 视图切换 → 结论落盘。
+    /// 依赖目标设备把收到的字节原样回显（本仓库 App 的 main.c 即如此）。
+    /// </summary>
+    private async Task RunTerminalAutoTestAsync(string port)
+    {
+        var lines = new List<string>();
+        Mode originMode = _mode;
+
+        try
+        {
+            if (_mode != Mode.Terminal)
+            {
+                if (IsConnected()) Disconnect();
+                ApplyMode(Mode.Terminal);
+            }
+
+            var ports = (CmbPort.ItemsSource as string[])?.ToList() ?? new List<string>();
+            int idx = ports.IndexOf(port);
+            if (idx < 0) throw new Exception($"端口 {port} 不在列表 {string.Join(",", ports)}");
+            CmbPort.SelectedIndex = idx;
+            CmbBaud.SelectedItem = "460800";
+
+            OnToggleConnect(this, new RoutedEventArgs());
+            await Task.Delay(600);
+            lines.Add($"connected={_term is not null}");
+            if (_term is null) throw new Exception("连接失败");
+
+            // 1) 文本发送 + 回显
+            TermView.DebugSend("TERM-TEST");           // 行尾默认 CRLF
+            await Task.Delay(900);
+            string rx1 = TermView.DebugReceived;
+            lines.Add($"text_ok={rx1.Contains("TERM-TEST")}");
+            lines.Add($"rx_text={Escape(rx1)}");
+
+            // 2) HEX 发送：41 42 43 无行尾，设备回显 ABC
+            TermView.DebugSend("41 42 43", hex: true, eolIndex: 0);
+            await Task.Delay(900);
+
+            // 3) 切 HEX 视图：缓存字节应重渲染为十六进制
+            TermView.DebugSetHexView(true);
+            await Task.Delay(200);
+            string rxHex = TermView.DebugReceived;
+            lines.Add($"hex_ok={rxHex.Contains("41 42 43")}");
+
+            // 4) 切回文本视图：同一批缓存应重新解码
+            TermView.DebugSetHexView(false);
+            await Task.Delay(200);
+            string rxText = TermView.DebugReceived;
+            lines.Add($"rerender_ok={rxText.Contains("ABC") && rxText.Contains("TERM-TEST")}");
+
+            // 5) GBK：确认 CodePages provider 在发布配置下已注册
+            string gbkName = TermView.DebugSetEncoding(1);
+            lines.Add($"gbk_ok={gbkName.StartsWith("gb", StringComparison.OrdinalIgnoreCase)} ({gbkName})");
+            TermView.DebugSetEncoding(0);
+
+            lines.Add("mode=" + (_mode == Mode.Terminal ? "Terminal" : "Download"));
+            lines.Add("result=OK");
+        }
+        catch (Exception ex)
+        {
+            lines.Add($"result=FAIL {ex.Message}");
+        }
+        finally
+        {
+            // 恢复原模式再退出：OnClosed 会无条件保存设置，
+            // 不恢复就等于自检把用户的功能选择改掉了。
+            try
+            {
+                if (IsConnected()) Disconnect();
+                ApplyMode(originMode);
+            }
+            catch { }
+
+            string outPath = Environment.GetEnvironmentVariable("IAPGUI_TERMTEST_OUT")
+                             ?? Path.Combine(Path.GetTempPath(), "iapgui_termtest.txt");
+            try { File.WriteAllLines(outPath, lines); } catch { }
+            await Task.Delay(300);
+            Application.Current.Shutdown();
+        }
+    }
+
+    private static string Escape(string s) =>
+        s.Replace("\r", "\\r").Replace("\n", "\\n");
 
 
     /// <summary>
@@ -155,9 +277,13 @@ public partial class MainWindow : Window
 
     // ---------------------------------------------------------------- 串口
 
-    private void RefreshPorts()
+    /// <param name="preferred">
+    /// 优先选中的端口。仅启动时传入上次使用的端口；手动点「刷新」时传 null，
+    /// 以当前选中项为准——否则用户刚改的端口会被配置里的旧值顶回去。
+    /// </param>
+    private void RefreshPorts(string? preferred = null)
     {
-        string? keep = CmbPort.SelectedItem as string;
+        string? keep = preferred ?? CmbPort.SelectedItem as string;
         string[] ports = IapClient.ListPorts();
         CmbPort.ItemsSource = ports;
 
@@ -181,7 +307,7 @@ public partial class MainWindow : Window
 
     private void OnToggleConnect(object sender, RoutedEventArgs e)
     {
-        if (_dev is not null) { Disconnect(); return; }
+        if (IsConnected()) { Disconnect(); return; }
 
         if (CmbPort.SelectedItem is not string port)
         {
@@ -190,19 +316,22 @@ public partial class MainWindow : Window
         }
 
         int baud = int.Parse((string)CmbBaud.SelectedItem);
+
         try
         {
-            _dev = new IapClient(port, baud);
+            OpenPort(port, baud);
+            AttachReader();
+            SetConnected(true);
+            Log($"已打开 {port} @ {baud}"
+                + (_mode == Mode.Terminal ? "（串口终端）" : ""), BgOk);
+            SaveSettings();
         }
         catch (Exception ex)
         {
+            DetachReader();
+            ClosePort();
             ShowError($"打开 {port} 失败：{ex.Message}");
-            return;
         }
-
-        SetConnected(true);
-        Log($"已打开 {port} @ {baud}", BgOk);
-        _ = ProbeAsync();     // App 运行时不在 BL 模式，失败属正常
     }
 
     private async Task ProbeAsync()
@@ -222,21 +351,103 @@ public partial class MainWindow : Window
         }
     }
 
+    // ---------------------------------------------------------------- 端口与读取模型
+
+    /// <summary>连接状态由端口决定，与当前用哪种读取模型无关。</summary>
+    private bool IsConnected() => _port is { IsOpen: true };
+
     private void Disconnect()
     {
-        _dev?.Dispose();
-        _dev = null;
+        DetachReader();
+        ClosePort();
         SetConnected(false);
         Log("已断开", BgDim);
     }
 
+    /// <summary>打开端口。已打开且参数一致时直接复用，避免无谓的关闭重开。</summary>
+    private void OpenPort(string port, int baud)
+    {
+        if (_port is { IsOpen: true } &&
+            string.Equals(_port.PortName, port, StringComparison.OrdinalIgnoreCase) &&
+            _port.BaudRate == baud)
+        {
+            return;
+        }
+
+        ClosePort();
+
+        var sp = new SerialPort(port, baud, Parity.None, 8, StopBits.One)
+        {
+            ReadTimeout = 100,
+            WriteTimeout = 1000,
+            DtrEnable = false,      // 拉高 DTR 会复位部分开发板
+            RtsEnable = false,
+        };
+        sp.Open();
+        sp.DiscardInBuffer();
+        _port = sp;
+    }
+
+    private void ClosePort()
+    {
+        if (_port is null) return;
+        try { if (_port.IsOpen) _port.Close(); } catch { }
+        _port.Dispose();
+        _port = null;
+    }
+
+    /// <summary>按当前模式建立读取模型，复用已打开的端口。</summary>
+    private void AttachReader()
+    {
+        if (_port is null) return;
+
+        if (_mode == Mode.Download)
+        {
+            _dev = new IapClient(_port);
+            _ = ProbeAsync();     // App 运行时不在 BL 模式，失败属正常
+        }
+        else
+        {
+            var term = new SerialTerminal(_port);
+            _term = term;
+            TermView.Attach(term);   // 终端模式不探测设备，发任何帧都会打断用户数据
+        }
+    }
+
+    /// <summary>停止当前读取模型，**端口保持打开**。切换功能时调用。</summary>
+    private void DetachReader()
+    {
+        if (_term is not null)
+        {
+            TermView.Detach();
+            _term.Dispose();      // 只停读循环，不关端口
+            _term = null;
+        }
+
+        _dev?.Dispose();          // 注入端口时 Dispose 不会关闭 _port
+        _dev = null;
+
+        // 丢弃上一模式遗留的半帧/半行，避免切过去先看到乱码
+        try { _port?.DiscardInBuffer(); } catch { }
+    }
+
     private void SetConnected(bool on)
     {
+        bool download = _mode == Mode.Download;
+
         BtnConnect.Content = on ? "断开" : "连接";
         CmbPort.IsEnabled = !on;
         CmbBaud.IsEnabled = !on;
-        SetActionsEnabled(on);
-        BtnDownload.IsEnabled = on && _image is not null;
+
+        if (download)
+        {
+            SetActionsEnabled(on);
+            BtnDownload.IsEnabled = on && _image is not null;
+        }
+        else
+        {
+            BtnDownload.IsEnabled = false;
+        }
 
         if (!on)
         {
@@ -245,6 +456,94 @@ public partial class MainWindow : Window
             ValBase.Text = ValMax.Text = ValLen.Text = ValValid.Text = "—";
             ValValid.Foreground = BgText;
         }
+        else if (!download)
+        {
+            SetStatus("已连接（终端）", BgOk);
+        }
+        else
+        {
+            // ProbeAsync 随后会细化成"App 模式 / Bootloader"，这里先给出即时反馈
+            SetStatus("已连接", BgOk);
+        }
+    }
+
+    // ---------------------------------------------------------------- 功能切换
+
+    // ToggleButton 被点击时会自行翻转 IsChecked，点击已选中项会变成"未选中"。
+    // 因此在同一模式下的点击只重刷界面状态，把视觉纠正回来。
+    private void OnModeDownload(object sender, RoutedEventArgs e)
+    {
+        if (_mode == Mode.Download) { ApplyMode(Mode.Download); return; }
+        SwitchMode(Mode.Download);
+    }
+
+    private void OnModeTerminal(object sender, RoutedEventArgs e)
+    {
+        if (_mode == Mode.Terminal) { ApplyMode(Mode.Terminal); return; }
+        SwitchMode(Mode.Terminal);
+    }
+
+    /// <summary>
+    /// 切换功能页。**端口保持打开**，只停掉旧读取模型、建立新模型，
+    /// 因此不会再出现"断开—重连"的过程，状态也一直是已连接。
+    /// </summary>
+    private void SwitchMode(Mode target)
+    {
+        if (_busy)
+        {
+            ApplyMode(_mode);       // 把按钮状态纠正回来
+            MessageBox.Show(this, "下载进行中，无法切换功能。", "提示",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        bool connected = IsConnected();
+
+        DetachReader();             // 停读循环、清残留，端口不动
+        ApplyMode(target);          // 只切界面
+        SaveSettings();
+
+        if (connected)
+        {
+            try
+            {
+                AttachReader();
+            }
+            catch (Exception ex)
+            {
+                ShowError($"切换功能失败：{ex.Message}");
+            }
+        }
+
+        SetConnected(IsConnected());
+
+        string name = target == Mode.Download ? "下载功能" : "串口终端";
+        Log(connected ? $"已切换到{name}，串口保持连接" : $"已切换到{name}", BgDim);
+    }
+
+    /// <summary>按模式刷新面板可见性与提示。不建立连接，也不改连接状态。</summary>
+    private void ApplyMode(Mode mode)
+    {
+        _mode = mode;
+        bool download = mode == Mode.Download;
+
+        BtnModeDownload.IsChecked = download;
+        BtnModeTerminal.IsChecked = !download;
+        PanelDownload.Visibility = download ? Visibility.Visible : Visibility.Collapsed;
+        PanelTerminal.Visibility = download ? Visibility.Collapsed : Visibility.Visible;
+
+        TxtModeHint.Text = download
+            ? "下载与测速需连接串口；设备在 App 模式时会自动切入 Bootloader"
+            : "连接后直接收发原始字节；不发送任何协议帧";
+    }
+
+    private void SaveSettings()
+    {
+        _settings.LastMode = _mode == Mode.Download ? "Download" : "Terminal";
+        _settings.Port = CmbPort.SelectedItem as string ?? string.Empty;
+        _settings.Baud = CmbBaud.SelectedItem is string s && int.TryParse(s, out int b)
+            ? b : 460800;
+        _settings.Save();
     }
 
     private void SetActionsEnabled(bool on)
@@ -253,6 +552,7 @@ public partial class MainWindow : Window
         BtnInfo.IsEnabled = on;
         BtnEnterBoot.IsEnabled = on;
         BtnReboot.IsEnabled = on;
+        BtnBench.IsEnabled = on;
         BtnBrowse.IsEnabled = !_busy;
     }
 
@@ -296,7 +596,7 @@ public partial class MainWindow : Window
             _imagePath = path;
             TxtFile.Text = path;
             TxtFile.Foreground = BgText;
-            BtnDownload.IsEnabled = _dev is not null;
+            BtnDownload.IsEnabled = _mode == Mode.Download && _dev is not null;
             PrgBar.Value = 0;
             TxtPercent.Text = "0%";
             TxtPhase.Text = "";
@@ -489,6 +789,8 @@ public partial class MainWindow : Window
 
     private void OnBench(object sender, RoutedEventArgs e)
     {
+        if (_mode != Mode.Download) return;   // 测速依赖 IapClient，仅下载功能页可用
+
         if (_dev is null)
         {
             MessageBox.Show(this, "请先连接串口", "提示",
@@ -594,7 +896,15 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _cts?.Cancel();
+
+        // 先保存再释放：端口可能在关闭过程中被拔掉，不影响已选状态的写入
+        SaveSettings();
+
+        TermView.Detach();
+        _term?.Dispose();
         _dev?.Dispose();
+        ClosePort();
+
         base.OnClosed(e);
     }
 }

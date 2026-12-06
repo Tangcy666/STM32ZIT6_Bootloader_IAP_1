@@ -1,0 +1,184 @@
+<UserControl x:Class="IapGui.Terminal.TerminalView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}"
+             FontSize="13">
+
+    <UserControl.Resources>
+        <!-- 接收区：多行、只读、填满、带双向滚动条。
+             FlatTextBox 的模板是单行用的（ContentHost 垂直居中、无滚动条绑定），不能直接复用模板。 -->
+        <Style x:Key="ReceiveBox" TargetType="TextBox" BasedOn="{StaticResource FlatTextBox}">
+            <Setter Property="Height" Value="Auto" />
+            <Setter Property="IsReadOnly" Value="True" />
+            <Setter Property="AcceptsReturn" Value="True" />
+            <Setter Property="TextWrapping" Value="NoWrap" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6">
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          Margin="{TemplateBinding Padding}"
+                                          VerticalAlignment="Stretch"
+                                          VerticalScrollBarVisibility="{TemplateBinding VerticalScrollBarVisibility}"
+                                          HorizontalScrollBarVisibility="{TemplateBinding HorizontalScrollBarVisibility}" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 发送框：多行输入，最高优先级是垂直靠上，否则第一行会贴到中间 -->
+        <Style x:Key="SendBox" TargetType="TextBox" BasedOn="{StaticResource ReceiveBox}">
+            <Setter Property="IsReadOnly" Value="False" />
+            <Setter Property="Background" Value="{StaticResource PanelAlt}" />
+            <Setter Property="Height" Value="62" />
+        </Style>
+
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- ================= 接收 ================= -->
+        <Border Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0" Text="接收" Style="{StaticResource CardTitle}"
+                               Margin="0" VerticalAlignment="Center" />
+
+                    <!-- 视图切换 -->
+                    <Border Grid.Column="1" Background="{StaticResource PanelAlt}"
+                            BorderBrush="{StaticResource Border}" BorderThickness="1"
+                            CornerRadius="6" Padding="2" Margin="12,0,0,0"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <ToggleButton x:Name="BtnViewText" Content="文本"
+                                          Style="{StaticResource SegmentToggle}"
+                                          IsChecked="True" Click="OnViewText" />
+                            <ToggleButton x:Name="BtnViewHex" Content="HEX"
+                                          Style="{StaticResource SegmentToggle}"
+                                          Click="OnViewHex" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Grid.Column="2" Text="编码" Style="{StaticResource KeyText}"
+                               Margin="14,0,6,0" />
+                    <ComboBox Grid.Column="3" x:Name="CmbEncoding"
+                              Style="{StaticResource FlatCombo}" Width="92"
+                              SelectionChanged="OnEncodingChanged" />
+
+                    <CheckBox Grid.Column="4" x:Name="ChkAutoScroll" Content="自动滚动"
+                              Style="{StaticResource FlatCheck}"
+                              IsChecked="True" Margin="14,0,0,0" />
+
+                    <Button Grid.Column="5" x:Name="BtnClearRx" Content="清空"
+                            Style="{StaticResource FlatButton}" Padding="12,5"
+                            Margin="12,0,0,0" Click="OnClearRx" />
+
+                    <TextBlock Grid.Column="6" x:Name="TxtTrimHint" Text="已裁剪早期内容"
+                               Style="{StaticResource KeyText}" Foreground="{StaticResource Warn}"
+                               FontSize="11.5" Margin="10,0,0,0"
+                               Visibility="Collapsed" />
+
+                    <StackPanel Grid.Column="7" Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <Button x:Name="BtnSaveRx" Content="保存…"
+                                Style="{StaticResource FlatButton}" Padding="12,5"
+                                Click="OnSaveRx" />
+                        <TextBlock x:Name="TxtRxCount" Text="RX 0 B"
+                                   Style="{StaticResource ValueText}"
+                                   Foreground="{StaticResource TextDim}" FontSize="12"
+                                   Margin="12,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+
+                <TextBox Grid.Row="1" x:Name="TxtRx" Style="{StaticResource ReceiveBox}" />
+            </Grid>
+        </Border>
+
+        <!-- ================= 发送 ================= -->
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0" Text="发送" Style="{StaticResource CardTitle}"
+                               Margin="0" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" x:Name="TxtHint"
+                               Text="Enter 发送，Shift+Enter 换行"
+                               Style="{StaticResource KeyText}" FontSize="11.5"
+                               Margin="12,0,0,0" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="2" x:Name="TxtTxCount" Text="TX 0 B"
+                               Style="{StaticResource ValueText}"
+                               Foreground="{StaticResource TextDim}" FontSize="12" />
+                </Grid>
+
+                <TextBox Grid.Row="1" x:Name="TxtTx" Style="{StaticResource SendBox}"
+                         IsEnabled="False" PreviewKeyDown="OnTxKeyDown" />
+
+                <Grid Grid.Row="2" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0" Text="行尾" Style="{StaticResource KeyText}"
+                               Margin="0,0,6,0" />
+                    <ComboBox Grid.Column="1" x:Name="CmbEol"
+                              Style="{StaticResource FlatCombo}" Width="118" />
+
+                    <CheckBox Grid.Column="2" x:Name="ChkHexSend" Content="HEX 发送"
+                              Style="{StaticResource FlatCheck}" Margin="14,0,0,0" />
+
+                    <TextBlock Grid.Column="3" x:Name="TxtSendError" Text=""
+                               Foreground="{StaticResource Err}" FontSize="11.5"
+                               VerticalAlignment="Center" Margin="12,0,0,0"
+                               TextTrimming="CharacterEllipsis" />
+
+                    <Button Grid.Column="4" x:Name="BtnSend" Content="发送"
+                            Style="{StaticResource AccentButton}" Width="88"
+                            IsEnabled="False" Click="OnSend" />
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

@@ -17,7 +17,7 @@ dist/
 ```
 
 **前提**：目标机器装 [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0)（一次性，约 60 MB）。
-分发时把整个 `dist/` 拷过去即可，共约 340 KB。
+分发时把整个 `dist/` 拷过去即可，共约 413 KB。
 
 ## 从源码构建
 
@@ -50,6 +50,30 @@ rm -f dist/*.pdb
 
 日志区右键可清空或复制全部。
 
+## 功能切换与串口终端
+
+顶部「下载功能 / 串口终端」切换。**切换时端口不关闭**，只更换读取模型，因此不会断连、不需要重新点「连接」。
+
+| 功能页 | 读取模型 | 连接后行为 |
+|---|---|---|
+| 下载功能 | `IapClient`（同步请求-应答） | 发 PING 探测设备模式 |
+| 串口终端 | `SerialTerminal`（轮询读） | 不发任何协议帧 |
+
+终端功能：文本/HEX 接收视图、UTF-8/GBK/ASCII 编码、多行发送（`Enter` 发送、`Shift+Enter` 换行）、行尾 CRLF/LF/CR、HEX 发送、自动滚动、清空、保存、RX/TX 计数。
+
+实现要点：
+
+- 读线程只入 `ConcurrentQueue<byte[]>`，50 ms 定时器批量 `AppendText`。逐包刷 UI 在 460800 满速下会打满界面线程。
+- 解码用同一个 `Decoder` 实例，跨批次保留状态，否则多字节字符被拆包会显示 `�`。
+- 接收区上限 20 万字符，超出裁掉前 1/4；另缓存 64 KB 原始字节，用于视图/编码切换时重渲染。
+- `SerialTerminal` 用 `BytesToRead` 轮询而非 `BaseStream.ReadAsync`：后者一旦挂起无法取消，只能靠关端口解除，与「切换不断连」冲突。
+
+## 配置记忆
+
+`%LOCALAPPDATA%\IapGui\settings.json` 保存 `LastMode` / `Port` / `Baud`，退出与切换时写入。
+
+**启动不自动连接**，只恢复这三项配置；配置损坏或非法值静默回落到默认。
+
 ## 测速
 
 点「测速…」打开独立窗口，对不同镜像尺寸记录**擦除 / 传输 / 校验**三阶段耗时。
@@ -74,14 +98,17 @@ rm -f dist/*.pdb
 
 ```
 IapGui/
-├── Iap/IapClient.cs      协议实现（帧、CRC16/32、命令），对齐 tools/iap_host.py
-├── Iap/IapImage.cs       HEX/BIN 解析、整包 CRC、下载流程 DownloadService
-├── Iap/BenchService.cs   分尺寸测速（合成镜像 + 三阶段计时）
-├── Theme.xaml            深色主题、按钮/下拉框/进度条模板
-├── MainWindow.xaml       主界面布局（声明式，无手工坐标）
-├── MainWindow.xaml.cs    交互逻辑（耗时操作全在 Task.Run）
-├── BenchWindow.xaml      测速窗口（DataGrid 结果表）
-└── BenchWindow.xaml.cs   测速交互与结果导出
+├── Iap/IapClient.cs          协议实现（帧、CRC16/32、命令），对齐 tools/iap_host.py
+├── Iap/IapImage.cs           HEX/BIN 解析、整包 CRC、下载流程 DownloadService
+├── Iap/BenchService.cs       分尺寸测速（合成镜像 + 三阶段计时）
+├── Terminal/SerialTerminal.cs  裸串口轮询读，不拥有端口
+├── Terminal/TerminalView.xaml   终端界面（接收/发送/视图/编码）
+├── Settings/AppSettings.cs  界面偏好持久化（功能页、端口、波特率）
+├── Theme.xaml                深色主题、按钮/下拉框/复选框/进度条模板
+├── MainWindow.xaml           主界面布局（声明式，无手工坐标）
+├── MainWindow.xaml.cs        交互逻辑（耗时操作全在 Task.Run）
+├── BenchWindow.xaml          测速窗口（DataGrid 结果表）
+└── BenchWindow.xaml.cs       测速交互与结果导出
 ```
 
 ## 协议一致性

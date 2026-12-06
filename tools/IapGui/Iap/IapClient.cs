@@ -89,10 +89,16 @@ public sealed class DeviceInfo
 
 /// <summary>
 /// 串口 IAP 客户端。串口读写全部异步，绝不在 UI 线程阻塞。
+///
+/// 端口所有权有两种模式：
+///   默认构造（端口名 + 波特率）自行创建并关闭端口；
+///   注入构造（传入 SerialPort）不拥有端口——端口由主窗口统一管理，
+///   便于与串口终端共用同一个端口实例，切换功能时无需关闭再打开。
 /// </summary>
 public sealed class IapClient : IDisposable
 {
     private readonly SerialPort _port;
+    private readonly bool _ownsPort;
     private ushort _seq = 1;
     private readonly byte[] _rx = new byte[64 * 1024];
     private int _rxLen;
@@ -103,21 +109,42 @@ public sealed class IapClient : IDisposable
 
     public IapClient(string portName, int baudRate)
     {
+        _port = CreatePort(portName, baudRate);
+        _ownsPort = true;
         PortName = portName;
         BaudRate = baudRate;
-        _port = new SerialPort(portName, baudRate, Parity.None, 8, StopBits.One)
+
+        _port.Open();
+        _port.DiscardInBuffer();
+    }
+
+    /// <summary>在调用方已打开的端口上工作，不负责关闭它。</summary>
+    public IapClient(SerialPort port)
+    {
+        _port = port;
+        _ownsPort = false;
+        PortName = port.PortName;
+        BaudRate = port.BaudRate;
+
+        if (!_port.IsOpen) _port.Open();
+    }
+
+    /// <summary>串口参数集中在一处定义，端口无论由谁创建都保持一致。</summary>
+    private static SerialPort CreatePort(string portName, int baudRate) =>
+        new(portName, baudRate, Parity.None, 8, StopBits.One)
         {
             ReadTimeout = 50,
             WriteTimeout = 1000,
             DtrEnable = false,
             RtsEnable = false,
         };
-        _port.Open();
-        _port.DiscardInBuffer();
-    }
 
     public void Dispose()
     {
+        // 只关闭自己创建的端口。注入的端口由持有方关闭，
+        // 否则切换到终端功能后端口会被这里误关。
+        if (!_ownsPort) return;
+
         try
         {
             if (_port.IsOpen) _port.Close();

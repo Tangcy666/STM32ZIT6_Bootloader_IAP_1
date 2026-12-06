@@ -15,6 +15,8 @@
 
   <ItemGroup>
     <PackageReference Include="System.IO.Ports" Version="9.0.0" />
+    <!-- GBK(936) 不在 .NET 默认编码表内，串口终端需要它解中文；需配套注册 CodePagesEncodingProvider -->
+    <PackageReference Include="System.Text.Encoding.CodePages" Version="9.0.0" />
   </ItemGroup>
 
 

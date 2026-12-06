@@ -1,0 +1,62 @@
+using System.IO;
+using System.Text.Json;
+
+namespace IapGui.Settings;
+
+/// <summary>
+/// 用户偏好，持久化到 %LOCALAPPDATA%\IapGui\settings.json。
+///
+/// 设计原则：**只保存可重建的界面状态，不保存任何设备侧信息**。
+/// 读写失败一律静默降级为默认值——配置损坏不应阻止程序启动。
+/// </summary>
+public sealed class AppSettings
+{
+    /// <summary>上次使用的功能页，取值 "Download" 或 "Terminal"。</summary>
+    public string LastMode { get; set; } = "Download";
+
+    /// <summary>上次使用的串口名，如 "COM3"。空串表示交由自动选择。</summary>
+    public string Port { get; set; } = string.Empty;
+
+    /// <summary>上次使用的波特率。与下载共用同一个下拉列表。</summary>
+    public int Baud { get; set; } = 460800;
+
+    private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
+
+    public static string Dir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IapGui");
+
+    public static string FilePath => Path.Combine(Dir, "settings.json");
+
+    /// <summary>读取配置。文件缺失、损坏、字段非法均返回默认值，不抛异常。</summary>
+    public static AppSettings Load()
+    {
+        AppSettings s;
+        try
+        {
+            if (!File.Exists(FilePath)) return new AppSettings();
+            s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath))
+                ?? new AppSettings();
+        }
+        catch
+        {
+            return new AppSettings();
+        }
+
+        // 规范化：非法取值回落到默认，避免上层到处判空
+        if (s.LastMode is not ("Download" or "Terminal")) s.LastMode = "Download";
+        if (s.Baud <= 0) s.Baud = 460800;
+        s.Port ??= string.Empty;
+        return s;
+    }
+
+    /// <summary>写回配置。失败时静默忽略（例如目录只读），不影响使用。</summary>
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOpts));
+        }
+        catch { /* 配置写不进去不该打断用户操作 */ }
+    }
+}
