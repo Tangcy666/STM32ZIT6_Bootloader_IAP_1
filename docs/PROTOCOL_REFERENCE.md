@@ -105,31 +105,23 @@ REBOOT
 
 ---
 
-## 6. App 侧接入（A 档必需 / B 档按需）
+## 6. App 侧接入（三个步骤）
 
-普通工程接入分两档。A 档是"能被 Bootloader 启动"，B 档才具备"运行期被要求切升级"。
-
-**A 档（必需，两步）**，无需修改 `main.c` 或 CubeMX 生成代码：
+普通工程接入本 Bootloader 共三步，均不涉及 CubeMX 生成区：
 
 1. 把 `App/myCode/Software/iap_app_port.c` 复制进工程并加入 Keil；
-2. Keil `Options for Target → Target`：IROM1 Start `0x08020000`，Size `0x1E0000`。
+2. 把 `App/myCode/Software/app_bootcmd.c` 与 `app_bootcmd.h` 复制进工程，并在串口收包路径调用一次 `AppBootCmd_Feed(rx_buf, rx_len);`
+3. Keil `Options for Target → Target`：IROM1 Start `0x08020000`，Size `0x1E0000`。
 
-**B 档（按需，用于远程切升级）**：
+第 1 步与第 2 步加入的文件分别解决"能被启动"与"能远程切升级"：
 
-3. 把 `App/myCode/Software/app_bootcmd.c` 与 `app_bootcmd.h` 复制进工程；
-4. 在串口收包路径调用一次 `AppBootCmd_Feed(rx_buf, rx_len);`
-
-只做 A 档时，设备需在手动复位后 800 ms 内由上位机握手才能进入升级模式；
-GUI 的"自动切入 Bootloader"与 `iap_host.py enter-boot` 均依赖 B 档。
-
-`iap_app_port.c` 内含两项必要配置：
-
-| 项 | 实现 | 说明 |
+| 文件 | 职责 | 实现 |
 |---|---|---|
-| 镜像头标记 | `__attribute__((used, section(".ARM.__at_0x08020400")))` 的 32 B 数组，首 4 B 为 `"KEIL"` | Bootloader 据此放行调试器直烧的镜像，只做向量表检查 |
-| 向量表基址 | `__attribute__((constructor))` 中写 `SCB->VTOR = 0x08020000` | 在 `main()` 之前执行，替代 `VECT_TAB_OFFSET` 宏 |
+| `iap_app_port.c` | 在 `0x08020400` 放置 32 B `"KEIL"` 标记，供 Bootloader 识别调试器直烧的镜像 | `__attribute__((used, section(".ARM.__at_0x08020400")))` 的 32 B 数组 |
+| `iap_app_port.c` | 在 `main()` 之前把 `SCB->VTOR` 指向 App 区 | `__attribute__((constructor))`，早于 `main()` 执行，替代 `VECT_TAB_OFFSET` 宏 |
+| `app_bootcmd.c` | 监听 `CMD 0x40`，写请求标志并软复位 | 自带帧同步与 CRC16 校验 |
 
-> `const` 在 C 中默认是外部链接，因此该数组**不可**放在头文件里被多个 `.c` 包含，
+> `const` 在 C 中默认是外部链接，因此镜像头数组**不可**放在头文件里被多个 `.c` 包含，
 > 否则链接报 `L6200E: Symbol multiply defined`（已实测）。
 
 ---
