@@ -132,14 +132,17 @@
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
+                <!-- 标题行：模式切换、行尾、错误提示均为两种模式共用 -->
                 <Grid Grid.Row="0" Margin="0,0,0,8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" MinWidth="40" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -147,55 +150,141 @@
 
                     <TextBlock Grid.Column="0" Text="发送" Style="{StaticResource CardTitle}"
                                Margin="0" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="1" x:Name="TxtHint"
-                               Text="Enter 发送，Shift+Enter 换行"
-                               Style="{StaticResource KeyText}" FontSize="11.5"
-                               Margin="12,0,0,0" TextTrimming="CharacterEllipsis" />
 
-                    <CheckBox Grid.Column="2" x:Name="ChkShowTx" Content="显示发送"
-                              Style="{StaticResource FlatCheck}" Margin="10,0,0,0"
+                    <Border Grid.Column="1" Background="{StaticResource PanelAlt}"
+                            BorderBrush="{StaticResource Border}" BorderThickness="1"
+                            CornerRadius="6" Padding="2" Margin="10,0,0,0"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <ToggleButton x:Name="BtnModeSingle" Content="单条"
+                                          Style="{StaticResource SegmentToggle}"
+                                          IsChecked="True" Click="OnModeSingle" />
+                            <ToggleButton x:Name="BtnModeQuick" Content="快捷"
+                                          Style="{StaticResource SegmentToggle}"
+                                          Click="OnModeQuick" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Grid.Column="2" Text="行尾" Style="{StaticResource KeyText}"
+                               Margin="14,0,6,0" />
+                    <ComboBox Grid.Column="3" x:Name="CmbEol"
+                              Style="{StaticResource FlatCombo}" Width="104" />
+
+                    <TextBlock Grid.Column="4" x:Name="TxtSendError" Text=""
+                               Foreground="{StaticResource Err}" FontSize="11.5"
+                               VerticalAlignment="Center" Margin="12,0,0,0"
+                               TextTrimming="CharacterEllipsis" />
+
+                    <CheckBox Grid.Column="5" x:Name="ChkShowTx" Content="显示发送"
+                              Style="{StaticResource FlatCheck}" Margin="8,0,0,0"
                               IsChecked="True"
                               ToolTip="在接收区用 → 标出发出的内容，便于确认数据确实已写出" />
-                    <CheckBox Grid.Column="3" x:Name="ChkClearAfterSend" Content="发送后清空"
+                    <CheckBox Grid.Column="6" x:Name="ChkClearAfterSend" Content="发送后清空"
                               Style="{StaticResource FlatCheck}" Margin="12,0,0,0"
                               IsChecked="True" />
 
-                    <TextBlock Grid.Column="4" x:Name="TxtTxCount" Text="TX 0 B"
+                    <TextBlock Grid.Column="7" x:Name="TxtTxCount" Text="TX 0 B"
                                Style="{StaticResource ValueText}"
                                Foreground="{StaticResource TextDim}" FontSize="12"
                                Margin="12,0,0,0" />
                 </Grid>
 
-                <!-- 未连接时也允许输入（可先写好内容），点发送会给出明确提示，
-                     而不是把按钮置灰让人不知道点不动的理由 -->
-                <TextBox Grid.Row="1" x:Name="TxtTx" Style="{StaticResource SendBox}"
-                         PreviewKeyDown="OnTxKeyDown" />
+                <!-- ============ 单条模式 ============ -->
+                <Grid Grid.Row="1" x:Name="PanelSingle">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                <Grid Grid.Row="2" Margin="0,8,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+                    <!-- 未连接时也允许输入（可先写好内容），点发送会给出明确提示，
+                         而不是把按钮置灰让人不知道点不动的理由 -->
+                    <TextBox Grid.Row="0" x:Name="TxtTx" Style="{StaticResource SendBox}"
+                             PreviewKeyDown="OnTxKeyDown" />
 
-                    <TextBlock Grid.Column="0" Text="行尾" Style="{StaticResource KeyText}"
-                               Margin="0,0,6,0" />
-                    <ComboBox Grid.Column="1" x:Name="CmbEol"
-                              Style="{StaticResource FlatCombo}" Width="118" />
+                    <Grid Grid.Row="1" Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
 
-                    <CheckBox Grid.Column="2" x:Name="ChkHexSend" Content="HEX 发送"
-                              Style="{StaticResource FlatCheck}" Margin="14,0,0,0" />
+                        <CheckBox Grid.Column="0" x:Name="ChkHexSend" Content="HEX 发送"
+                                  Style="{StaticResource FlatCheck}" />
 
-                    <TextBlock Grid.Column="3" x:Name="TxtSendError" Text=""
-                               Foreground="{StaticResource Err}" FontSize="11.5"
-                               VerticalAlignment="Center" Margin="12,0,0,0"
-                               TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" x:Name="TxtHint"
+                                   Text="Enter 发送，Shift+Enter 换行"
+                                   Style="{StaticResource KeyText}" FontSize="11.5"
+                                   Margin="14,0,0,0" TextTrimming="CharacterEllipsis" />
 
-                    <Button Grid.Column="4" x:Name="BtnSend" Content="发送"
-                            Style="{StaticResource AccentButton}" Width="88"
-                            Click="OnSend" />
+                        <Button Grid.Column="2" x:Name="BtnSend" Content="发送"
+                                Style="{StaticResource AccentButton}" Width="88"
+                                Click="OnSend" />
+                    </Grid>
+                </Grid>
+
+                <!-- ============ 快捷指令模式 ============ -->
+                <Grid Grid.Row="1" x:Name="PanelQuick" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 8 个固定槽位，两列排布：4 行即可放下，比单列省一半纵向空间。
+                         空槽也可直接填写，无需"添加"操作。
+                         行尾沿用上方共用设置，HEX 由每条自己决定。 -->
+                    <ScrollViewer Grid.Row="0" MaxHeight="220"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl x:Name="LstQuick">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <!-- 按行填充：1 左 2 右 / 3 左 4 右，符合阅读顺序 -->
+                                    <UniformGrid Columns="2" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,10,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="22" />
+                                            <ColumnDefinition Width="*" MinWidth="70" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <TextBlock Grid.Column="0" Text="{Binding Number}"
+                                                   Style="{StaticResource KeyText}"
+                                                   VerticalAlignment="Center" />
+
+                                        <!-- 不要设固定 Height：FlatTextBox 的垂直内边距是 6+6，
+                                             高度不足时文字会被裁成一条线。快捷行更紧凑，
+                                             故把内边距压到 3，保证 12.5pt 文字能完整显示 -->
+                                        <TextBox Grid.Column="1" Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource FlatTextBox}"
+                                                 Padding="10,3"
+                                                 AutomationProperties.Name="{Binding Number, StringFormat=指令 {0} 输入}" />
+
+                                        <CheckBox Grid.Column="2" Content="HEX"
+                                                  IsChecked="{Binding Hex}"
+                                                  Style="{StaticResource FlatCheck}"
+                                                  AutomationProperties.Name="{Binding Number, StringFormat=指令 {0} HEX}"
+                                                  Margin="8,0,0,0" />
+
+                                        <Button Grid.Column="3" Content="发送"
+                                                Tag="{Binding}"
+                                                Style="{StaticResource FlatButton}"
+                                                Padding="12,5" Margin="8,0,0,0"
+                                                AutomationProperties.Name="{Binding Number, StringFormat=发送指令 {0}}"
+                                                Click="OnQuickSend" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <TextBlock Grid.Row="1" Text="点击「发送」即发出该条；行尾沿用上方设置，HEX 由每条单独勾选"
+                               Style="{StaticResource KeyText}" FontSize="11.5"
+                               Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
                 </Grid>
             </Grid>
         </Border>

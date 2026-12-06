@@ -29,6 +29,22 @@ public sealed class AppSettings
     /// <summary>接收区是否在每批数据前标注到达时间。默认关闭。</summary>
     public bool ShowTimestamp { get; set; }
 
+    /// <summary>发送区是否默认显示快捷指令面板。默认关闭（单条输入）。</summary>
+    public bool SendModeQuick { get; set; }
+
+    /// <summary>快捷指令内容。数量不足时由界面补齐空槽。</summary>
+    public List<QuickCommandData> QuickCommands { get; set; } = new();
+
+    /// <summary>配置缺失时的补全：解析为 null 时给空列表，避免上层判空。</summary>
+    public void Normalize()
+    {
+        QuickCommands ??= new List<QuickCommandData>();
+        foreach (QuickCommandData q in QuickCommands)
+        {
+            q.Text ??= string.Empty;
+        }
+    }
+
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
     public static string Dir => Path.Combine(
@@ -56,6 +72,7 @@ public sealed class AppSettings
         if (s.Baud <= 0) s.Baud = 460800;
         if (s.EolIndex is < 0 or > 3) s.EolIndex = 1;
         s.Port ??= string.Empty;
+        s.Normalize();
         return s;
     }
 
@@ -69,4 +86,14 @@ public sealed class AppSettings
         }
         catch { /* 配置写不进去不该打断用户操作 */ }
     }
+}
+
+/// <summary>
+/// 快捷指令的持久化形态。与界面模型 <see cref="Terminal.QuickCommand"/> 分开，
+/// 避免把 INotifyPropertyChanged 这类界面关注点带进配置层。
+/// </summary>
+public sealed class QuickCommandData
+{
+    public string Text { get; set; } = string.Empty;
+    public bool Hex { get; set; }
 }

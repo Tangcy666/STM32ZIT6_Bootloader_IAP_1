@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Threading;
 using IapGui.Iap;
 using IapGui.Settings;
 using IapGui.Terminal;
@@ -37,6 +38,9 @@ public partial class MainWindow : Window
     /// <summary>界面偏好。构造时读取，切换与关闭时写回。</summary>
     private readonly AppSettings _settings = AppSettings.Load();
 
+    /// <summary>快捷指令编辑的防抖保存：每敲一个字符都写盘没有必要。</summary>
+    private readonly DispatcherTimer _quickSaveTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+
     private static readonly Brush BgDim = new SolidColorBrush(Color.FromRgb(0x96, 0x9B, 0xA3));
     private static readonly Brush BgOk = new SolidColorBrush(Color.FromRgb(0x4E, 0xBE, 0x78));
     private static readonly Brush BgWarn = new SolidColorBrush(Color.FromRgb(0xE6, 0xA8, 0x3C));
@@ -58,6 +62,11 @@ public partial class MainWindow : Window
 
         CaptureIfRequested();
         RefreshPorts(_settings.Port);
+
+        // 快捷指令边改边存：2 秒内不再变化才落盘一次
+        _quickSaveTimer.Tick += (_, _) => { _quickSaveTimer.Stop(); SaveSettings(); };
+        TermView.QuickCommandsChanged += () => { _quickSaveTimer.Stop(); _quickSaveTimer.Start(); };
+
         TermView.ApplySettings(_settings);
         ApplyMode(_settings.LastMode == "Terminal" ? Mode.Terminal : Mode.Download);
         SetConnected(false);      // 记住配置但不自动连接，避免启动即占用串口
@@ -547,6 +556,8 @@ public partial class MainWindow : Window
         _settings.ClearInputAfterSend = TermView.ClearInputAfterSend;
         _settings.EolIndex = TermView.EolIndex;
         _settings.ShowTimestamp = TermView.ShowTimestamp;
+        _settings.SendModeQuick = TermView.IsQuickMode;
+        _settings.QuickCommands = TermView.GetQuickCommands();
         _settings.Save();
     }
 

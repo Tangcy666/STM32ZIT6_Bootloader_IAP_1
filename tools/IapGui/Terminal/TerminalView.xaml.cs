@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -30,8 +31,12 @@ public partial class TerminalView : UserControl
 
     private const int FlushIntervalMs = 50;
 
+    /// <summary>快捷指令槽位数。固定 8 个，空槽也照样显示，填上即用。</summary>
+    private const int QuickSlots = 8;
+
     private readonly ConcurrentQueue<(byte[] Data, DateTime At)> _rxQueue = new();
     private readonly List<byte> _raw = new(RawKeep);
+    private readonly ObservableCollection<QuickCommand> _quick = new();
     private readonly DispatcherTimer _flushTimer;
     private readonly DispatcherTimer _errTimer;
 
@@ -41,10 +46,15 @@ public partial class TerminalView : UserControl
     private bool _hexView;
     private bool _trimNotified;
     private bool _atLineStart = true;   // 光标是否在行首，决定本地回显要不要先补换行
+    private bool _quickMode;
+    private bool _suppressQuickNotify;  // 载入配置期间不要回写配置
     private int _hexCol;            // HEX 视图的行内列号，用于跨批次保持 16 字节对齐
     private int _shownChars;        // 已显示的字符数，避免频繁读 TextBox.Text
     private long _rxBytes;
     private long _txBytes;
+
+    /// <summary>快捷指令内容变化。主窗口据此做防抖保存，避免每次按键都写盘。</summary>
+    public event Action? QuickCommandsChanged;
 
     public TerminalView()
     {
@@ -56,6 +66,18 @@ public partial class TerminalView : UserControl
 
         CmbEol.ItemsSource = new[] { "无", "CRLF (\\r\\n)", "LF (\\n)", "CR (\\r)" };
         CmbEol.SelectedIndex = 1;
+
+        // 固定槽位：建满 8 个，空槽也占位，填上即是一键发送项
+        LstQuick.ItemsSource = _quick;
+        for (int i = 1; i <= QuickSlots; i++)
+        {
+            var cmd = new QuickCommand(i);
+            cmd.PropertyChanged += (_, _) =>
+            {
+                if (!_suppressQuickNotify) QuickCommandsChanged?.Invoke();
+            };
+            _quick.Add(cmd);
+        }
 
         _flushTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
@@ -286,13 +308,6 @@ public partial class TerminalView : UserControl
 
     private void SendCurrent()
     {
-        // 不要静默返回：发送没反应时必须说清原因，否则用户会以为程序坏了
-        if (_term is null || !_term.IsOpen)
-        {
-            ShowSendError("未连接串口，请先点「连接」");
-            return;
-        }
-
         byte[] payload;
         if (ChkHexSend.IsChecked == true)
         {
@@ -307,21 +322,58 @@ public partial class TerminalView : UserControl
             payload = _enc.GetBytes(TxtTx.Text);
         }
 
-        byte[] eol = CmbEol.SelectedIndex switch
-        {
-            1 => new byte[] { 0x0D, 0x0A },
-            2 => new byte[] { 0x0A },
-            3 => new byte[] { 0x0D },
-            _ => Array.Empty<byte>(),
-        };
+        SendBytes(payload, clearInput: true);
+    }
 
+    /// <summary>快捷槽位一键发送：按该条自己的 HEX 标记解析，行尾沿用共用设置。</summary>
+    private void OnQuickSend(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: QuickCommand cmd }) return;
+
+        if (string.IsNullOrWhiteSpace(cmd.Text))
+        {
+            ShowSendError($"指令 {cmd.Number} 为空");
+            return;
+        }
+
+        byte[] payload;
+        if (cmd.Hex)
+        {
+            if (!TryParseHex(cmd.Text, out payload, out string err))
+            {
+                ShowSendError($"指令 {cmd.Number}：{err}");
+                return;
+            }
+        }
+        else
+        {
+            payload = _enc.GetBytes(cmd.Text);
+        }
+
+        SendBytes(payload, clearInput: false);   // 快捷槽的内容要保持，便于重复点击
+    }
+
+    /// <summary>
+    /// 发送字节的唯一出口：追加行尾、写端口、计数、本地回显。
+    /// 单条与快捷两种模式都走这里，避免两条路径的反馈行为不一致。
+    /// </summary>
+    private void SendBytes(byte[] payload, bool clearInput)
+    {
+        // 不要静默返回：发送没反应时必须说清原因，否则用户会以为程序坏了
+        if (_term is null || !_term.IsOpen)
+        {
+            ShowSendError("未连接串口，请先点「连接」");
+            return;
+        }
+
+        byte[] eol = EolBytes();
         byte[] frame = new byte[payload.Length + eol.Length];
         Buffer.BlockCopy(payload, 0, frame, 0, payload.Length);
         Buffer.BlockCopy(eol, 0, frame, payload.Length, eol.Length);
 
         if (frame.Length == 0)
         {
-            ShowSendError("没有内容可发送（输入框为空且行尾为「无」）");
+            ShowSendError("没有内容可发送（内容为空且行尾为「无」）");
             return;
         }
 
@@ -334,13 +386,67 @@ public partial class TerminalView : UserControl
             AppendLocalEcho(frame);
 
             // 清空输入框：否则按 Enter 后框里内容不变，用户会以为没发出去
-            if (ChkClearAfterSend.IsChecked == true) TxtTx.Clear();
+            if (clearInput && ChkClearAfterSend.IsChecked == true) TxtTx.Clear();
         }
         catch (Exception ex)
         {
             ShowSendError($"发送失败：{ex.Message}");
         }
     }
+
+    private byte[] EolBytes() => CmbEol.SelectedIndex switch
+    {
+        1 => new byte[] { 0x0D, 0x0A },
+        2 => new byte[] { 0x0A },
+        3 => new byte[] { 0x0D },
+        _ => Array.Empty<byte>(),
+    };
+
+    // ---------------------------------------------------------------- 发送模式
+
+    private void OnModeSingle(object sender, RoutedEventArgs e) => SetSendMode(false);
+
+    private void OnModeQuick(object sender, RoutedEventArgs e) => SetSendMode(true);
+
+    /// <summary>发送区是否处于快捷指令模式。</summary>
+    public bool IsQuickMode => _quickMode;
+
+    public void SetSendMode(bool quick)
+    {
+        _quickMode = quick;
+        BtnModeSingle.IsChecked = !quick;
+        BtnModeQuick.IsChecked = quick;
+        PanelSingle.Visibility = quick ? Visibility.Collapsed : Visibility.Visible;
+        PanelQuick.Visibility = quick ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!quick && IsLoaded) TxtTx.Focus();
+    }
+
+    // ---------------------------------------------------------------- 快捷指令存取
+
+    public void LoadQuickCommands(IReadOnlyList<IapGui.Settings.QuickCommandData> items)
+    {
+        _suppressQuickNotify = true;
+        try
+        {
+            for (int i = 0; i < _quick.Count; i++)
+            {
+                _quick[i].Text = i < items.Count ? items[i].Text : string.Empty;
+                _quick[i].Hex = i < items.Count && items[i].Hex;
+            }
+        }
+        finally
+        {
+            _suppressQuickNotify = false;
+        }
+    }
+
+    public List<IapGui.Settings.QuickCommandData> GetQuickCommands() =>
+        _quick.Select(q => new IapGui.Settings.QuickCommandData
+        {
+            Text = q.Text,
+            Hex = q.Hex,
+        }).ToList();
 
     /// <summary>
     /// 在接收区追加一行本地回显，用 → 标出，便于确认数据确实写给了端口。
@@ -499,6 +605,8 @@ public partial class TerminalView : UserControl
         ChkClearAfterSend.IsChecked = s.ClearInputAfterSend;
         CmbEol.SelectedIndex = s.EolIndex is >= 0 and <= 3 ? s.EolIndex : 1;
         ChkTimestamp.IsChecked = s.ShowTimestamp;
+        LoadQuickCommands(s.QuickCommands);
+        SetSendMode(s.SendModeQuick);
     }
 
     // ---------------------------------------------------------------- 自动化验证入口
