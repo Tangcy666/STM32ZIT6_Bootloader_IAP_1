@@ -41,7 +41,7 @@ App/                   App 工程（独立 CubeMX 工程，Target: Test）
   Core/                CubeMX 生成区（保持原样，不放 IAP 相关代码）
   myCode/              业务代码，CubeMX 不会清理本目录
     Hardware/          uart / timer / DAC_DMA / AD9959 / HMI
-    Software/          iap_app_port.c（接入必备）、app_bootcmd.c/.h（运行期切升级）、logging 等
+    Software/          iap_app_port.c/.h（接入本 BL 的全部代码）、logging 等
   Drivers/ Middlewares/
   MDK-ARM/             Test.uvprojx
   Test.ioc
@@ -177,44 +177,41 @@ python tools/iap_bench.py --port COM7 --sizes 64,128,512
 
 ## 4. 将 CubeMX + Keil 工程接入为 App
 
-适用于任意基于 CubeMX 生成的 STM32 工程。共三个步骤，均不涉及 CubeMX 生成区。
+适用于任意基于 CubeMX 生成的 STM32 工程。全部接入代码只有**一个模块（`iap_app_port.c` + `iap_app_port.h`）**。
 
 完成后的能力：能被 Bootloader 启动、调试器直烧也能直接运行、运行期间可被上位机一条命令切到升级模式。
 
-### 4.1 第一步：加入 `iap_app_port.c`
+### 4.1 第一步：加入 `iap_app_port.c` 与 `iap_app_port.h`
 
-把 [`App/myCode/Software/iap_app_port.c`](App/myCode/Software/iap_app_port.c) 复制到你的工程（建议同样放 `myCode/Software/`，该目录不被 CubeMX 清理），加入 Keil 工程。
+把这两个文件复制到你的工程（建议放 `myCode/Software/`，该目录不被 CubeMX 清理），`.c` 加入 Keil 工程。
 
-该文件承担两项职责：
+该模块承担三项职责：
 
 | 职责 | 实现方式 |
 |---|---|
 | 在 `0x08020400` 放置 32 B `"KEIL"` 标记，供 Bootloader 识别调试器直烧的镜像 | `__attribute__((used, section(".ARM.__at_0x08020400")))` |
 | 在 `main()` 之前设置 `SCB->VTOR`，使中断向量表指向 App 区 | `__attribute__((constructor))` |
+| 监听 `CMD 0x40`，写请求标志并软复位，切入升级模式 | `AppBootCmd_Feed()`，自带帧同步与 CRC16 |
 
 构造函数在 C 库初始化阶段（`__rt_entry`）执行，早于 `main()`，因此 `SystemClock_Config()` 与任何中断发生前 VTOR 已就位。这样无需在 Keil 里添加 `VECT_TAB_OFFSET` / `USER_VECT_TAB_ADDRESS` 宏，也无需往 `main.c` 粘贴数组。
 
 > 若工程使用 AC5 而非 AC6，需把 `.ARM.__at_0x08020400` 改为 `__attribute__((at(0x08020400)))`。
 > 若链接脚本未展开 `.init_array` 段（罕见），构造函数不会执行，此时需改用宏定义方式设置 VTOR。
 
-### 4.2 第二步：加入 `app_bootcmd.c/.h` 并接入收包路径
-
-这一步使设备能在**运行期间**响应上位机的"进入升级模式"命令（`CMD 0x40`），即 GUI 的"自动切入 Bootloader"与 `iap_host.py enter-boot` 所依赖的能力。不接这一步时，设备只能在手动复位后的 800 ms 窗口内被握手捕获。
-
-**加入两个文件**：把 `App/myCode/Software/app_bootcmd.c` 与 `app_bootcmd.h` 复制到工程，`.c` 加入 Keil 工程。该模块约 120 行，只依赖 `main.h`（用到 `HAL_Delay`、`NVIC_SystemReset`）。
-
-**在收包路径调用一次**：
+### 4.2 第二步：在串口收包路径调用一次
 
 ```c
+#include "iap_app_port.h"
+
 /* 命中 CMD_ENTER_BOOT 时写标志并 NVIC_SystemReset()，不返回 */
 AppBootCmd_Feed(rx_buf, rx_len);
 ```
 
+这一步使设备能在**运行期间**响应上位机的"进入升级模式"命令，即 GUI 的"自动切入 Bootloader"与 `iap_host.py enter-boot` 所依赖的能力。不调用时，设备只能在手动复位后的 800 ms 窗口内被握手捕获。
+
 调用位置须是"本次新收到的原始字节"，不可传入缓冲区全量，否则同一帧会被重复投喂。本仓库的做法是在主循环读走一帧后立即投喂（`App/Core/Src/main.c` 中 `Uart_GetAvailableData` / `Uart_Read` 之后）。
 
-> 该模块内部自行完成帧同步与 CRC16 校验，只需把字节交进去，不必先解析协议。
-
-两端须保持一致的约定：
+两端须保持一致的约定（已定义在 `iap_app_port.h`）：
 
 | 项 | 值 |
 |---|---|
@@ -272,8 +269,8 @@ python tools/iap_host.py --port COM3 download App/MDK-ARM/Test/Test.hex --reboot
 | # | 检查项 | 不满足的后果 |
 |---|---|---|
 | 1 | IROM 起始 `0x08020000`，大小 ≤ `0x1E0000` | 跳转即 HardFault（`CFSR=0x20000`，`PC=0`） |
-| 2 | 已加入 `iap_app_port.c`：`0x08020400` 有 32 B `"KEIL"`，且 VTOR 被设为 `0x08020000` | 调试器烧录后设备停留 Boot 模式，或中断跳转异常 |
-| 3 | 已加入 `app_bootcmd.c/.h`，并在收包路径调用 `AppBootCmd_Feed()` | GUI 的"自动切入"与 `enter-boot` 失效，只能手动复位抢 800 ms 窗口 |
+| 2 | 已加入 `iap_app_port.c/.h`：`0x08020400` 有 32 B `"KEIL"`，且 VTOR 被设为 `0x08020000` | 调试器烧录后设备停留 Boot 模式，或中断跳转异常 |
+| 3 | 收包路径已调用 `AppBootCmd_Feed()` | GUI 的"自动切入"与 `enter-boot` 失效，只能手动复位抢 800 ms 窗口 |
 | 4 | `SystemClock_Config()` 自包含，不依赖既有时钟 | 进入 `Error_Handler()` 或时钟异常 |
 | 5 | 镜像 ≤ 1.92 MB | 下载被 `BEGIN` 拒绝（`NAK 0x01`） |
 | 6 | 串口波特率 460800（含透传模块） | 握手无响应或数据乱码 |

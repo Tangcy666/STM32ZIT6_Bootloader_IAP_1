@@ -437,7 +437,7 @@ VECT_TAB_OFFSET=0x00020000,USER_VECT_TAB_ADDRESS
 |---|---|---|
 | 标志地址 | `0x2001FFF0`（DTCM 顶部 4 B） | TCM 不经过 Cache，且软复位后内容保留 |
 | 魔数 | `0xB00710AD` | 与 `BOOT_REQ_MAGIC` 一致 |
-| App | `myCode/Software/app_bootcmd.c` | 在回显路径上顺带解析帧，命中 `0x40` 则写标志、`HAL_Delay(10)`、`NVIC_SystemReset()` |
+| App | `myCode/Software/iap_app_port.c` | 在回显路径上顺带解析帧，命中 `0x40` 则写标志、`HAL_Delay(10)`、`NVIC_SystemReset()` |
 | BL | `BL/Core/Src/main.c` | 启动时读取标志，命中则清零并置 `stay_in_boot = 1`，跳过 800 ms 窗口与跳转 |
 
 App 侧只解析"无负载 + `CMD=0x40` + CRC16 正确"的帧，其余字节忽略，不影响既有回显功能。

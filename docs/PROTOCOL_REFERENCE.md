@@ -27,7 +27,7 @@
 | 串口 | USART1，PA9(TX) / PA10(RX) |
 | 格式 | **460800-8-N-1** |
 | 启动窗口 | 复位后 **800 ms** 内收到合法帧才驻留 Bootloader（`BOOT_WINDOW_MS`） |
-| 进 Boot 请求 | RAM 地址 `0x2001FFF0`，魔数 `0xB00710AD`，命令 `0x40`（`App/myCode/Software/app_bootcmd.h`） |
+| 进 Boot 请求 | RAM 地址 `0x2001FFF0`，魔数 `0xB00710AD`，命令 `0x40`（`App/myCode/Software/iap_app_port.h`） |
 | IWDG | LSI + `IWDG1`，PR=4（/64），RLR=3000 → 超时 6 s（`BL/myCode/Boot/boot_wdg.c`） |
 
 > 透传模块（如 ESP8266）的波特率也必须设成 460800，否则握手无响应。
@@ -107,19 +107,19 @@ REBOOT
 
 ## 6. App 侧接入（三个步骤）
 
-普通工程接入本 Bootloader 共三步，均不涉及 CubeMX 生成区：
+全部接入代码为一个模块：`iap_app_port.c` + `iap_app_port.h`。
 
-1. 把 `App/myCode/Software/iap_app_port.c` 复制进工程并加入 Keil；
-2. 把 `App/myCode/Software/app_bootcmd.c` 与 `app_bootcmd.h` 复制进工程，并在串口收包路径调用一次 `AppBootCmd_Feed(rx_buf, rx_len);`
+1. 把 `App/myCode/Software/iap_app_port.c` 与 `iap_app_port.h` 复制进工程，`.c` 加入 Keil；
+2. 在串口收包路径调用一次 `AppBootCmd_Feed(rx_buf, rx_len);`
 3. Keil `Options for Target → Target`：IROM1 Start `0x08020000`，Size `0x1E0000`。
 
-第 1 步与第 2 步加入的文件分别解决"能被启动"与"能远程切升级"：
+模块内部三部分各自解决一个问题：
 
-| 文件 | 职责 | 实现 |
+| 部分 | 职责 | 实现 |
 |---|---|---|
-| `iap_app_port.c` | 在 `0x08020400` 放置 32 B `"KEIL"` 标记，供 Bootloader 识别调试器直烧的镜像 | `__attribute__((used, section(".ARM.__at_0x08020400")))` 的 32 B 数组 |
-| `iap_app_port.c` | 在 `main()` 之前把 `SCB->VTOR` 指向 App 区 | `__attribute__((constructor))`，早于 `main()` 执行，替代 `VECT_TAB_OFFSET` 宏 |
-| `app_bootcmd.c` | 监听 `CMD 0x40`，写请求标志并软复位 | 自带帧同步与 CRC16 校验 |
+| 镜像头槽位 | 在 `0x08020400` 放置 32 B `"KEIL"`，供 Bootloader 识别调试器直烧的镜像 | `__attribute__((used, section(".ARM.__at_0x08020400")))` 的 32 B 数组 |
+| 向量表基址 | 在 `main()` 之前把 `SCB->VTOR` 指向 App 区，替代 `VECT_TAB_OFFSET` 宏 | `__attribute__((constructor))` |
+| 命令监听 | 监听 `CMD 0x40`，写请求标志并软复位 | `AppBootCmd_Feed()`，自带帧同步与 CRC16 |
 
 > `const` 在 C 中默认是外部链接，因此镜像头数组**不可**放在头文件里被多个 `.c` 包含，
 > 否则链接报 `L6200E: Symbol multiply defined`（已实测）。

@@ -778,12 +778,7 @@
               <FileType>1</FileType>
               <FilePath>..\myCode\Software\g_data.c</FilePath>
             </File>
-            <File>
-              <FileName>app_bootcmd.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\myCode\Software\app_bootcmd.c</FilePath>
-            </File>
-            <File>
+<File>
               <FileName>iap_app_port.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\myCode\Software\iap_app_port.c</FilePath>

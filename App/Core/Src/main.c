@@ -25,7 +25,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "uart.h"
-#include "app_bootcmd.h"
+#include "iap_app_port.h"
 
 /* USER CODE END Includes */
 
@@ -63,9 +63,8 @@ static void MPU_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/* IAP 相关代码均已移出 CubeMX 生成区：
- *   myCode/Software/iap_app_port.c  镜像头标记 + VTOR（接入必备）
- *   myCode/Software/app_bootcmd.*   运行期切升级命令监听（按需）
+/* IAP 相关代码均在 myCode/Software/iap_app_port.c：
+ *   镜像头标记 + VTOR + 运行期切升级命令监听
  * 本文件仅保留对 AppBootCmd_Feed() 的一次调用。 */
 
 /* USER CODE END 0 */
