@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net9.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
@@ -14,9 +14,9 @@
 
 
   <ItemGroup>
-    <PackageReference Include="System.IO.Ports" Version="9.0.0" />
-    <!-- GBK(936) 不在 .NET 默认编码表内，串口终端需要它解中文；需配套注册 CodePagesEncodingProvider -->
-    <PackageReference Include="System.Text.Encoding.CodePages" Version="9.0.0" />
+    <PackageReference Include="System.IO.Ports" Version="10.0.0" />
+    <!-- CodePages(GBK 936) 自 .NET 10 起已并入共享框架，无需再显式引用包；
+         代码里的 Encoding.RegisterProvider 仍必须保留。 -->
   </ItemGroup>
 
 

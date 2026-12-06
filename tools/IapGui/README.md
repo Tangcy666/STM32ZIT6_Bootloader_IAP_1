@@ -1,6 +1,6 @@
 # IAP GUI（WPF 上位机）
 
-STM32H743 IAP 的图形客户端。**依赖框架发布**，需 .NET 9 Desktop Runtime。
+STM32H743 IAP 的图形客户端。**依赖框架发布**，需 .NET 10 Desktop Runtime。
 
 ## 直接用（推荐）
 
@@ -16,8 +16,8 @@ dist/
 └── 使用说明.txt
 ```
 
-**前提**：目标机器装 [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0)（一次性，约 60 MB）。
-分发时把整个 `dist/` 拷过去即可，共约 413 KB。
+**前提**：目标机器装 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)（一次性，约 60 MB）。
+分发时把整个 `dist/` 拷过去即可，共约 429 KB。
 
 ## 从源码构建
 

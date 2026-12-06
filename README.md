@@ -52,7 +52,7 @@ BL/                    Bootloader 工程（独立 CubeMX 工程，Target: BL）
   BL.ioc
   MDK-ARM/             BL.uvprojx
 tools/                 iap_host.py（协议实现与命令行工具）、iap_bench.py（分尺寸测速）
-  IapGui/              WPF 图形客户端（.NET 9，框架依赖部署）
+  IapGui/              WPF 图形客户端（.NET 10，框架依赖部署）
 docs/                  设计与实测文档
 ```
 
@@ -129,7 +129,7 @@ python tools/iap_host.py --port COM7 download App/MDK-ARM/Test/Test.hex --reboot
 图形界面提供已发布版本，无需编译：运行 `tools/IapGui/dist/IapGui.exe`。
 
 ```
-tools/IapGui/dist/          已发布版本，共约 413 KB
+tools/IapGui/dist/          已发布版本，共约 429 KB
 ├── IapGui.exe              可执行文件（已内嵌应用图标）
 ├── *.dll / *.json          依赖文件
 └── 使用说明.txt
@@ -137,7 +137,7 @@ tools/IapGui/dist/          已发布版本，共约 413 KB
 
 分发时复制整个 `dist/` 目录即可。
 
-**运行前提**：目标机器须安装 [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0)（一次性安装，约 60 MB）。
+**运行前提**：目标机器须安装 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)（一次性安装，约 60 MB）。
 
 修改代码后重新构建：
 

@@ -3,8 +3,8 @@ STM32H743 IAP 上位机
 
 运行要求
 --------
-需要安装 .NET 9 Desktop Runtime（一次性，约 60 MB）：
-  https://dotnet.microsoft.com/download/dotnet/9.0
+需要安装 .NET 10 Desktop Runtime（一次性，约 60 MB）：
+  https://dotnet.microsoft.com/download/dotnet/10.0
 选择「.NET Desktop Runtime 9.x」→「Windows x64」。
 
 安装后双击 IapGui.exe 即可。
