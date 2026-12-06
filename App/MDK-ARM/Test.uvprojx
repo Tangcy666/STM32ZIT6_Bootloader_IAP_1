@@ -395,11 +395,6 @@
           <GroupName>Application/User/Core</GroupName>
           <Files>
             <File>
-              <FileName>app_bootcmd.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../Core/Src/app_bootcmd.c</FilePath>
-            </File>
-            <File>
               <FileName>main.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/main.c</FilePath>
@@ -782,6 +777,11 @@
               <FileName>g_data.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\myCode\Software\g_data.c</FilePath>
+            </File>
+            <File>
+              <FileName>app_bootcmd.c</FileName>
+              <FileType>1</FileType>
+<FilePath>..\myCode\Software\app_bootcmd.c</FilePath>
             </File>
             <File>
               <FileName>iap_app_port.c</FileName>

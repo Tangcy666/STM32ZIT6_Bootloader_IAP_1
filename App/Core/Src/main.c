@@ -63,8 +63,10 @@ static void MPU_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/* 镜像头槽位与 VTOR 设置已移到 myCode/Software/iap_app_port.c，
- * 普通工程只需加入该文件即可，不必在 CubeMX 生成区保留任何 IAP 相关代码。 */
+/* IAP 相关代码均已移出 CubeMX 生成区：
+ *   myCode/Software/iap_app_port.c  镜像头标记 + VTOR（接入必备）
+ *   myCode/Software/app_bootcmd.*   运行期切升级命令监听（按需）
+ * 本文件仅保留对 AppBootCmd_Feed() 的一次调用。 */
 
 /* USER CODE END 0 */
 

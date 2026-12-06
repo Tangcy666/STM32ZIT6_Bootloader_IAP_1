@@ -27,7 +27,7 @@
 | 串口 | USART1，PA9(TX) / PA10(RX) |
 | 格式 | **460800-8-N-1** |
 | 启动窗口 | 复位后 **800 ms** 内收到合法帧才驻留 Bootloader（`BOOT_WINDOW_MS`） |
-| 进 Boot 请求 | RAM 地址 `0x2001FFF0`，魔数 `0xB00710AD`，命令 `0x40`（`App/Core/Inc/app_bootcmd.h`） |
+| 进 Boot 请求 | RAM 地址 `0x2001FFF0`，魔数 `0xB00710AD`，命令 `0x40`（`App/myCode/Software/app_bootcmd.h`） |
 | IWDG | LSI + `IWDG1`，PR=4（/64），RLR=3000 → 超时 6 s（`BL/myCode/Boot/boot_wdg.c`） |
 
 > 透传模块（如 ESP8266）的波特率也必须设成 460800，否则握手无响应。
@@ -105,12 +105,22 @@ REBOOT
 
 ---
 
-## 6. App 侧接入（最小步骤）
+## 6. App 侧接入（A 档必需 / B 档按需）
 
-普通工程接入本 Bootloader 只需两步，无需修改 `main.c` 或 CubeMX 生成代码：
+普通工程接入分两档。A 档是"能被 Bootloader 启动"，B 档才具备"运行期被要求切升级"。
+
+**A 档（必需，两步）**，无需修改 `main.c` 或 CubeMX 生成代码：
 
 1. 把 `App/myCode/Software/iap_app_port.c` 复制进工程并加入 Keil；
 2. Keil `Options for Target → Target`：IROM1 Start `0x08020000`，Size `0x1E0000`。
+
+**B 档（按需，用于远程切升级）**：
+
+3. 把 `App/myCode/Software/app_bootcmd.c` 与 `app_bootcmd.h` 复制进工程；
+4. 在串口收包路径调用一次 `AppBootCmd_Feed(rx_buf, rx_len);`
+
+只做 A 档时，设备需在手动复位后 800 ms 内由上位机握手才能进入升级模式；
+GUI 的"自动切入 Bootloader"与 `iap_host.py enter-boot` 均依赖 B 档。
 
 `iap_app_port.c` 内含两项必要配置：
 

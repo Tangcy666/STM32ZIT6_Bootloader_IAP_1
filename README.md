@@ -38,10 +38,10 @@
 
 ```
 App/                   App 工程（独立 CubeMX 工程，Target: Test）
-  Core/                CubeMX 生成区（含 app_bootcmd.c）
+  Core/                CubeMX 生成区（保持原样，不放 IAP 相关代码）
   myCode/              业务代码，CubeMX 不会清理本目录
     Hardware/          uart / timer / DAC_DMA / AD9959 / HMI
-    Software/          iap_app_port.c（接入本 BL 的唯一必备文件）、logging 等
+    Software/          iap_app_port.c（接入必备）、app_bootcmd.c/.h（运行期切升级）、logging 等
   Drivers/ Middlewares/
   MDK-ARM/             Test.uvprojx
   Test.ioc
@@ -177,11 +177,18 @@ python tools/iap_bench.py --port COM7 --sizes 64,128,512
 
 ## 4. 将 CubeMX + Keil 工程接入为 App
 
-以下步骤适用于任意基于 CubeMX 生成的 STM32 工程，使其可被本 Bootloader 加载。
+适用于任意基于 CubeMX 生成的 STM32 工程。接入内容按需求分为两档：
 
-### 4.1 第一步：加入 `iap_app_port.c`（唯一的必备文件）
+| 需求 | 需要的文件 | 是否必选 |
+|---|---|---|
+| A. 能被 Bootloader 启动（调试器直烧也能跑） | `iap_app_port.c` + 改链接基址 | **必需** |
+| B. 运行期间被上位机要求切到升级模式（GUI 的"自动切入"、`enter-boot`） | `app_bootcmd.c/.h` + 在收包路径调用一次 | 按需 |
 
-把 [`App/myCode/Software/iap_app_port.c`](App/myCode/Software/iap_app_port.c) 复制到你的工程，加入 Keil 工程即可。**不需要修改 `main.c` 或任何 CubeMX 生成的文件。**
+**只做 A 时，设备只有在手动复位后的 800 ms 窗口内才能进入升级模式**；上位机的"自动切入 Bootloader"会失败，需手动复位配合。若希望像本仓库 App 那样一条命令即可远程升级，A 与 B 都要做。
+
+### 4.1 第一步：加入 `iap_app_port.c`
+
+把 [`App/myCode/Software/iap_app_port.c`](App/myCode/Software/iap_app_port.c) 复制到你的工程（建议放 `myCode/Software/`，该目录不被 CubeMX 清理），加入 Keil 工程即可。**不需要修改 `main.c` 或任何 CubeMX 生成的文件。**
 
 该文件承担两项必要职责：
 
@@ -220,15 +227,26 @@ Bootloader 在跳转前会将时钟树恢复为复位状态（HSI 64 MHz、PLL �
 - 自行初始化全部外设（USART、DMA、TIM 等），不得依赖 Bootloader 遗留的配置；
 - 若使用 IWDG，须由 App 自行初始化并喂狗。Bootloader 不会在跳转前启动看门狗。
 
-### 4.4 支持运行期间切换升级模式（可选）
+### 4.4 支持运行期间切换升级模式（接入 B 档，按需）
 
-在 App 中增加命令监听：收到 `CMD 0x40` 后写入请求标志并触发软复位，Bootloader 启动时读取该标志并驻留升级模式。
+不接这一档时，设备仍可升级，但必须在**手动复位后的 800 ms 窗口**内由上位机发出握手帧；GUI 的"自动切入 Bootloader"与 `iap_host.py enter-boot` 都会失败。接了以后才能像本仓库 App 那样一条命令远程切过去。
 
-可直接复用本仓库的 `App/Core/Src/app_bootcmd.c` 与 `App/Core/Inc/app_bootcmd.h`（约 120 行，无其它模块依赖），在主循环的收包路径调用：
+**第 1 步：加入两个文件**
+
+把 `App/myCode/Software/app_bootcmd.c` 与 `app_bootcmd.h` 复制到你的工程，`.c` 加入 Keil 工程。该模块约 120 行，只依赖 `main.h`（用到 `HAL_Delay`、`NVIC_SystemReset`），无其它模块依赖。
+
+**第 2 步：在收包路径调用一次**
+
+在你**已经解析出的串口接收数据**处调用：
 
 ```c
-AppBootCmd_Feed(rx_buf, rx_len);   /* 命中 CMD_ENTER_BOOT 时写标志并 NVIC_SystemReset()，不返回 */
+/* 命中 CMD_ENTER_BOOT 时写标志并 NVIC_SystemReset()，不返回 */
+AppBootCmd_Feed(rx_buf, rx_len);
 ```
+
+调用位置须满足：拿到的是本次新收到的原始字节（不是缓冲区全量），否则同一帧可能被重复投喂。本仓库的做法是在主循环里读走一帧后立即投喂（见 `App/Core/Src/main.c` 中 `Uart_GetAvailableData` / `Uart_Read` 之后）。
+
+> 该模块内部自行做帧同步与 CRC16 校验，只需把字节交进去，不必先解析协议。
 
 两端须保持一致的约定：
 
@@ -270,6 +288,7 @@ python tools/iap_host.py --port COM3 download App/MDK-ARM/Test/Test.hex --reboot
 | 4 | 镜像 ≤ 1.92 MB | 下载被 `BEGIN` 拒绝（`NAK 0x01`） |
 | 5 | 串口波特率 460800（含透传模块） | 握手无响应或数据乱码 |
 | 6 | 未占用 `0x2001FFF0`（若使用 DTCM 顶部） | 运行期间切换升级功能失效 |
+| 7 | *（按需）* 已加入 `app_bootcmd.c/.h`，并在收包路径调用 `AppBootCmd_Feed()` | GUI 的"自动切入"与 `enter-boot` 失效，只能手动复位抓 800 ms 窗口 |
 
 ---
 
