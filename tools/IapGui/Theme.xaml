@@ -297,6 +297,48 @@
         </Setter>
     </Style>
 
+    <!-- ================= 滑块 ================= -->
+    <!-- 默认 Slider 在深色背景上会出现浅灰轨道与系统滑块，整体替换 -->
+    <Style x:Key="FlatSlider" TargetType="Slider">
+        <Setter Property="Height" Value="24" />
+        <Setter Property="IsSnapToTickEnabled" Value="True" />
+        <Setter Property="TickFrequency" Value="1" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Slider">
+                    <Grid VerticalAlignment="Center" Background="Transparent">
+                        <Border Height="4" CornerRadius="2"
+                                Background="{StaticResource PanelAlt}"
+                                BorderBrush="{StaticResource Border}" BorderThickness="1"
+                                VerticalAlignment="Center" />
+                        <Track x:Name="PART_Track">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="Slider.DecreaseLarge"
+                                              Background="Transparent"
+                                              BorderThickness="0" Focusable="False" />
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Width="14" Height="14" Cursor="Hand">
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Ellipse Width="14" Height="14"
+                                                     Fill="{StaticResource Accent}" />
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="Slider.IncreaseLarge"
+                                              Background="Transparent"
+                                              BorderThickness="0" Focusable="False" />
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- ================= 进度条 ================= -->
     <Style x:Key="FlatProgress" TargetType="ProgressBar">
         <Setter Property="Height" Value="8" />

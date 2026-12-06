@@ -599,12 +599,22 @@ public partial class TerminalView : UserControl
     /// <summary>接收区是否标注到达时间。</summary>
     public bool ShowTimestamp => ChkTimestamp.IsChecked == true;
 
+    /// <summary>接收区当前字体大小（pt）。</summary>
+    public double ReceiveFontSize => TxtRx.FontSize;
+
+    /// <summary>设置接收区字体大小。越界值回落到默认，避免配置文件被手改后界面异常。</summary>
+    public void ApplyReceiveFontSize(double size)
+    {
+        TxtRx.FontSize = size is < 8 or > 24 ? 12 : size;
+    }
+
     /// <summary>把持久化的界面偏好应用到控件。</summary>
     public void ApplySettings(IapGui.Settings.AppSettings s)
     {
         ChkClearAfterSend.IsChecked = s.ClearInputAfterSend;
         CmbEol.SelectedIndex = s.EolIndex is >= 0 and <= 3 ? s.EolIndex : 1;
         ChkTimestamp.IsChecked = s.ShowTimestamp;
+        ApplyReceiveFontSize(s.ReceiveFontSize);
         LoadQuickCommands(s.QuickCommands);
         SetSendMode(s.SendModeQuick);
     }

@@ -26,6 +26,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <Border Grid.Column="0" Background="{StaticResource PanelAlt}"
@@ -46,7 +47,11 @@
                 <TextBlock Grid.Column="1" x:Name="TxtModeHint" Text=""
                            Style="{StaticResource KeyText}" FontSize="11.5"
                            HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"
-                           Margin="12,0,0,0" />
+                           Margin="12,0,12,0" />
+
+                <Button Grid.Column="2" x:Name="BtnSettings" Content="设置…"
+                        Style="{StaticResource FlatButton}" Padding="14,6"
+                        Click="OnSettings" />
             </Grid>
         </Border>
 

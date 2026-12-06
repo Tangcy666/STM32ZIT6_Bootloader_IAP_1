@@ -129,7 +129,7 @@ python tools/iap_host.py --port COM7 download App/MDK-ARM/Test/Test.hex --reboot
 图形界面提供已发布版本，无需编译：运行 `tools/IapGui/dist/IapGui.exe`。
 
 ```
-tools/IapGui/dist/          已发布版本，共约 429 KB
+tools/IapGui/dist/          已发布版本，共约 433 KB
 ├── IapGui.exe              可执行文件（已内嵌应用图标）
 ├── *.dll / *.json          依赖文件
 └── 使用说明.txt
@@ -179,6 +179,7 @@ dotnet run        # 以调试配置运行
 | 行尾记忆 | 行尾选择（无 / CRLF / LF / CR）随配置保存，默认 CRLF |
 | 时间戳 | 可选，按每批数据的**到达时刻**标注 `[HH:mm:ss.fff]`，跨批次自动换行；开关状态会被记住 |
 | 快捷指令 | 发送区可切到「快捷」模式：8 个固定槽位（4 行 × 2 列），每条独立勾选 HEX，点击即发送；内容与模式均被记住 |
+| 设置 | 顶部「设置…」打开设置窗口，可调接收区字体大小（8–24 pt，默认 12）；改动即时生效并被记住 |
 | 其他 | 自动滚动、清空接收（同时清零 RX 计数）、保存接收内容、RX/TX 字节计数 |
 
 接收区上限 20 万字符，超出后裁掉前 1/4 并给出提示；原始字节另缓存 64 KB，用于视图与编码切换时重渲染。

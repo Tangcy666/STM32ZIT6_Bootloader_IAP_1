@@ -29,6 +29,9 @@ public sealed class AppSettings
     /// <summary>接收区是否在每批数据前标注到达时间。默认关闭。</summary>
     public bool ShowTimestamp { get; set; }
 
+    /// <summary>接收区字体大小（pt）。范围 8–24，默认 12。</summary>
+    public double ReceiveFontSize { get; set; } = 12;
+
     /// <summary>发送区是否默认显示快捷指令面板。默认关闭（单条输入）。</summary>
     public bool SendModeQuick { get; set; }
 
@@ -71,6 +74,7 @@ public sealed class AppSettings
         if (s.LastMode is not ("Download" or "Terminal")) s.LastMode = "Download";
         if (s.Baud <= 0) s.Baud = 460800;
         if (s.EolIndex is < 0 or > 3) s.EolIndex = 1;
+        if (s.ReceiveFontSize is < 8 or > 24) s.ReceiveFontSize = 12;
         s.Port ??= string.Empty;
         s.Normalize();
         return s;

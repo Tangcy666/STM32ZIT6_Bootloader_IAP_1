@@ -17,7 +17,7 @@ dist/
 ```
 
 **前提**：目标机器装 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)（一次性，约 60 MB）。
-分发时把整个 `dist/` 拷过去即可，共约 429 KB。
+分发时把整个 `dist/` 拷过去即可，共约 433 KB。
 
 ## 从源码构建
 
@@ -96,6 +96,16 @@ rm -f dist/*.pdb
 `%LOCALAPPDATA%\IapGui\settings.json` 保存 `LastMode` / `Port` / `Baud`，退出与切换时写入。
 
 **启动不自动连接**，只恢复这三项配置；配置损坏或非法值静默回落到默认。
+
+## 设置
+
+顶部「设置…」打开设置窗口：
+
+- **接收区字体大小**：滑块调节 8–24 pt，默认 12，右侧实时显示数值，下方用同字号渲染一段预览；
+- 改动**立即应用**到接收区，关闭窗口时写入 `settings.json` 的 `ReceiveFontSize`；
+- 「恢复默认」回到 12 pt。
+
+窗口结构按「分组 + 逐项设置」预留，后续加同类显示项直接往下排即可。
 
 ## 测速
 

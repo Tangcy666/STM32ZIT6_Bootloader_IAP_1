@@ -547,6 +547,24 @@ public partial class MainWindow : Window
             : "连接后直接收发原始字节；不发送任何协议帧";
     }
 
+    private void OnSettings(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            // 改动通过回调即时应用到接收区；关闭窗口时统一落盘
+            var win = new SettingsWindow(TermView.ReceiveFontSize, TermView.ApplyReceiveFontSize)
+            {
+                Owner = this,
+            };
+            win.ShowDialog();
+            SaveSettings();
+        }
+        catch (Exception ex)
+        {
+            Log($"设置窗口失败：{ex.GetType().Name} {ex.Message}", BgErr);
+        }
+    }
+
     private void SaveSettings()
     {
         _settings.LastMode = _mode == Mode.Download ? "Download" : "Terminal";
@@ -558,6 +576,7 @@ public partial class MainWindow : Window
         _settings.ShowTimestamp = TermView.ShowTimestamp;
         _settings.SendModeQuick = TermView.IsQuickMode;
         _settings.QuickCommands = TermView.GetQuickCommands();
+        _settings.ReceiveFontSize = TermView.ReceiveFontSize;
         _settings.Save();
     }
 
