@@ -58,6 +58,7 @@ public partial class MainWindow : Window
 
         CaptureIfRequested();
         RefreshPorts(_settings.Port);
+        TermView.ApplySettings(_settings);
         ApplyMode(_settings.LastMode == "Terminal" ? Mode.Terminal : Mode.Download);
         SetConnected(false);      // 记住配置但不自动连接，避免启动即占用串口
         Log("就绪。选择串口后点击「连接」。", BgDim);
@@ -543,6 +544,7 @@ public partial class MainWindow : Window
         _settings.Port = CmbPort.SelectedItem as string ?? string.Empty;
         _settings.Baud = CmbBaud.SelectedItem is string s && int.TryParse(s, out int b)
             ? b : 460800;
+        _settings.ClearInputAfterSend = TermView.ClearInputAfterSend;
         _settings.Save();
     }
 

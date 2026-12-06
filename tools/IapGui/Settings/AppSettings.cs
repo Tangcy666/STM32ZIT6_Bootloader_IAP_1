@@ -20,6 +20,9 @@ public sealed class AppSettings
     /// <summary>上次使用的波特率。与下载共用同一个下拉列表。</summary>
     public int Baud { get; set; } = 460800;
 
+    /// <summary>串口终端发送后是否清空输入框。默认清空，便于连续输入。</summary>
+    public bool ClearInputAfterSend { get; set; } = true;
+
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
     public static string Dir => Path.Combine(

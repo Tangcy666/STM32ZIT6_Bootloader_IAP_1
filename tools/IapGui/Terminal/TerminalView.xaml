@@ -136,6 +136,8 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
                     <TextBlock Grid.Column="0" Text="发送" Style="{StaticResource CardTitle}"
@@ -144,13 +146,25 @@
                                Text="Enter 发送，Shift+Enter 换行"
                                Style="{StaticResource KeyText}" FontSize="11.5"
                                Margin="12,0,0,0" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Column="2" x:Name="TxtTxCount" Text="TX 0 B"
+
+                    <CheckBox Grid.Column="2" x:Name="ChkShowTx" Content="显示发送"
+                              Style="{StaticResource FlatCheck}" Margin="10,0,0,0"
+                              IsChecked="True"
+                              ToolTip="在接收区用 → 标出发出的内容，便于确认数据确实已写出" />
+                    <CheckBox Grid.Column="3" x:Name="ChkClearAfterSend" Content="发送后清空"
+                              Style="{StaticResource FlatCheck}" Margin="12,0,0,0"
+                              IsChecked="True" />
+
+                    <TextBlock Grid.Column="4" x:Name="TxtTxCount" Text="TX 0 B"
                                Style="{StaticResource ValueText}"
-                               Foreground="{StaticResource TextDim}" FontSize="12" />
+                               Foreground="{StaticResource TextDim}" FontSize="12"
+                               Margin="12,0,0,0" />
                 </Grid>
 
+                <!-- 未连接时也允许输入（可先写好内容），点发送会给出明确提示，
+                     而不是把按钮置灰让人不知道点不动的理由 -->
                 <TextBox Grid.Row="1" x:Name="TxtTx" Style="{StaticResource SendBox}"
-                         IsEnabled="False" PreviewKeyDown="OnTxKeyDown" />
+                         PreviewKeyDown="OnTxKeyDown" />
 
                 <Grid Grid.Row="2" Margin="0,8,0,0">
                     <Grid.ColumnDefinitions>
@@ -176,7 +190,7 @@
 
                     <Button Grid.Column="4" x:Name="BtnSend" Content="发送"
                             Style="{StaticResource AccentButton}" Width="88"
-                            IsEnabled="False" Click="OnSend" />
+                            Click="OnSend" />
                 </Grid>
             </Grid>
         </Border>

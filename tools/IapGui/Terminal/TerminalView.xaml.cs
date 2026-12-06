@@ -79,8 +79,6 @@ public partial class TerminalView : UserControl
         term.DataReceived += OnData;
         _flushTimer.Start();
 
-        TxtTx.IsEnabled = true;
-        BtnSend.IsEnabled = true;
         TxtHint.Text = $"Enter 发送，Shift+Enter 换行    {term.PortName} @ {term.BaudRate}";
         TxtTx.Focus();
     }
@@ -97,9 +95,7 @@ public partial class TerminalView : UserControl
         _flushTimer.Stop();
         while (_rxQueue.TryDequeue(out _)) { }
 
-        TxtTx.IsEnabled = false;
-        BtnSend.IsEnabled = false;
-        TxtHint.Text = "Enter 发送，Shift+Enter 换行";
+        TxtHint.Text = "Enter 发送，Shift+Enter 换行（未连接串口）";
     }
 
     /// <summary>清空接收区与统计。</summary>
@@ -271,7 +267,12 @@ public partial class TerminalView : UserControl
 
     private void SendCurrent()
     {
-        if (_term is null || !_term.IsOpen) return;
+        // 不要静默返回：发送没反应时必须说清原因，否则用户会以为程序坏了
+        if (_term is null || !_term.IsOpen)
+        {
+            ShowSendError("未连接串口，请先点「连接」");
+            return;
+        }
 
         byte[] payload;
         if (ChkHexSend.IsChecked == true)
@@ -298,7 +299,12 @@ public partial class TerminalView : UserControl
         byte[] frame = new byte[payload.Length + eol.Length];
         Buffer.BlockCopy(payload, 0, frame, 0, payload.Length);
         Buffer.BlockCopy(eol, 0, frame, payload.Length, eol.Length);
-        if (frame.Length == 0) return;
+
+        if (frame.Length == 0)
+        {
+            ShowSendError("没有内容可发送（输入框为空且行尾为「无」）");
+            return;
+        }
 
         try
         {
@@ -306,11 +312,51 @@ public partial class TerminalView : UserControl
             _txBytes += frame.Length;
             UpdateCounts();
             ShowSendError(string.Empty);
+            AppendLocalEcho(frame);
+
+            // 清空输入框：否则按 Enter 后框里内容不变，用户会以为没发出去
+            if (ChkClearAfterSend.IsChecked == true) TxtTx.Clear();
         }
         catch (Exception ex)
         {
             ShowSendError($"发送失败：{ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// 在接收区追加一行本地回显，用 → 标出，便于确认数据确实写给了端口。
+    /// **不写入 _raw 缓存**：它不是接收数据，切换视图时不该被重新渲染成对端数据。
+    /// </summary>
+    private void AppendLocalEcho(byte[] data)
+    {
+        if (ChkShowTx.IsChecked != true) return;
+
+        var sb = new StringBuilder("→ ");
+
+        if (_hexView)
+        {
+            for (int i = 0; i < data.Length; i++)
+            {
+                if (i > 0) sb.Append(' ');
+                sb.Append(data[i].ToString("X2"));
+            }
+        }
+        else
+        {
+            // 独立解码，不能借用接收流的 Decoder，否则会打乱它跨包保留的字节状态
+            sb.Append(_enc.GetString(data)
+                          .Replace("\r\n", "\\r\\n")
+                          .Replace("\r", "\\r")
+                          .Replace("\n", "\\n")
+                          .Replace("\0", "\\0"));
+        }
+
+        sb.Append('\n');
+
+        TxtRx.AppendText(sb.ToString());
+        _shownChars += sb.Length;
+        EnforceCap();
+        if (ChkAutoScroll.IsChecked == true) TxtRx.ScrollToEnd();
     }
 
     /// <summary>
@@ -407,6 +453,15 @@ public partial class TerminalView : UserControl
         < 1024 * 1024 => $"{n / 1024.0:F1} KB",
         _ => $"{n / 1048576.0:F2} MB",
     };
+
+    /// <summary>发送后是否清空输入框。由主窗口在保存设置时读取。</summary>
+    public bool ClearInputAfterSend => ChkClearAfterSend.IsChecked == true;
+
+    /// <summary>把持久化的界面偏好应用到控件。</summary>
+    public void ApplySettings(IapGui.Settings.AppSettings s)
+    {
+        ChkClearAfterSend.IsChecked = s.ClearInputAfterSend;
+    }
 
     // ---------------------------------------------------------------- 自动化验证入口
 
