@@ -65,6 +65,7 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
@@ -97,16 +98,20 @@
                               Style="{StaticResource FlatCheck}"
                               IsChecked="True" Margin="14,0,0,0" />
 
-                    <Button Grid.Column="5" x:Name="BtnClearRx" Content="清空"
+                    <CheckBox Grid.Column="5" x:Name="ChkTimestamp" Content="时间戳"
+                              Style="{StaticResource FlatCheck}" Margin="12,0,0,0"
+                              ToolTip="在每批接收数据前标注到达时间，跨批次自动换行" />
+
+                    <Button Grid.Column="6" x:Name="BtnClearRx" Content="清空"
                             Style="{StaticResource FlatButton}" Padding="12,5"
                             Margin="12,0,0,0" Click="OnClearRx" />
 
-                    <TextBlock Grid.Column="6" x:Name="TxtTrimHint" Text="已裁剪早期内容"
+                    <TextBlock Grid.Column="7" x:Name="TxtTrimHint" Text="已裁剪早期内容"
                                Style="{StaticResource KeyText}" Foreground="{StaticResource Warn}"
                                FontSize="11.5" Margin="10,0,0,0"
                                Visibility="Collapsed" />
 
-                    <StackPanel Grid.Column="7" Orientation="Horizontal"
+                    <StackPanel Grid.Column="8" Orientation="Horizontal"
                                 VerticalAlignment="Center">
                         <Button x:Name="BtnSaveRx" Content="保存…"
                                 Style="{StaticResource FlatButton}" Padding="12,5"

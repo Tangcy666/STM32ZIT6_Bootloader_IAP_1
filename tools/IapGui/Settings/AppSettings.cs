@@ -26,6 +26,9 @@ public sealed class AppSettings
     /// <summary>串口终端发送行尾：0 无 / 1 CRLF / 2 LF / 3 CR。默认 CRLF。</summary>
     public int EolIndex { get; set; } = 1;
 
+    /// <summary>接收区是否在每批数据前标注到达时间。默认关闭。</summary>
+    public bool ShowTimestamp { get; set; }
+
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
     public static string Dir => Path.Combine(

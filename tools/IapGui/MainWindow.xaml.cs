@@ -546,6 +546,7 @@ public partial class MainWindow : Window
             ? b : 460800;
         _settings.ClearInputAfterSend = TermView.ClearInputAfterSend;
         _settings.EolIndex = TermView.EolIndex;
+        _settings.ShowTimestamp = TermView.ShowTimestamp;
         _settings.Save();
     }
 

@@ -30,7 +30,7 @@ public partial class TerminalView : UserControl
 
     private const int FlushIntervalMs = 50;
 
-    private readonly ConcurrentQueue<byte[]> _rxQueue = new();
+    private readonly ConcurrentQueue<(byte[] Data, DateTime At)> _rxQueue = new();
     private readonly List<byte> _raw = new(RawKeep);
     private readonly DispatcherTimer _flushTimer;
     private readonly DispatcherTimer _errTimer;
@@ -115,8 +115,8 @@ public partial class TerminalView : UserControl
         UpdateCounts();
     }
 
-    /// <summary>读线程回调，只入队。</summary>
-    private void OnData(byte[] data) => _rxQueue.Enqueue(data);
+    /// <summary>读线程回调，只入队。时间在到达时记录，刷新时再取就失去意义。</summary>
+    private void OnData(byte[] data) => _rxQueue.Enqueue((data, DateTime.Now));
 
     // ---------------------------------------------------------------- 刷新
 
@@ -125,11 +125,24 @@ public partial class TerminalView : UserControl
         if (_rxQueue.IsEmpty) return;
 
         var sb = new StringBuilder(4096);
-        while (_rxQueue.TryDequeue(out var chunk))
+        while (_rxQueue.TryDequeue(out var item))
         {
-            _rxBytes += chunk.Length;
-            RememberRaw(chunk);
-            AppendTo(sb, chunk);
+            _rxBytes += item.Data.Length;
+            RememberRaw(item.Data);
+
+            if (ChkTimestamp.IsChecked == true)
+            {
+                // 时间戳另起一行：否则流式数据（无换行、或 HEX 未满 16 字节）里
+                // 时间戳会夹在两条记录中间，既读不清时间也读不清数据
+                if (!_atLineStart)
+                {
+                    sb.Append('\n');
+                    _hexCol = 0;
+                }
+                sb.Append('[').Append(item.At.ToString("HH:mm:ss.fff")).Append("] ");
+            }
+
+            AppendTo(sb, item.Data);
         }
 
         if (sb.Length == 0) return;
@@ -477,11 +490,15 @@ public partial class TerminalView : UserControl
     /// <summary>当前行尾选择：0 无 / 1 CRLF / 2 LF / 3 CR。</summary>
     public int EolIndex => CmbEol.SelectedIndex >= 0 ? CmbEol.SelectedIndex : 1;
 
+    /// <summary>接收区是否标注到达时间。</summary>
+    public bool ShowTimestamp => ChkTimestamp.IsChecked == true;
+
     /// <summary>把持久化的界面偏好应用到控件。</summary>
     public void ApplySettings(IapGui.Settings.AppSettings s)
     {
         ChkClearAfterSend.IsChecked = s.ClearInputAfterSend;
         CmbEol.SelectedIndex = s.EolIndex is >= 0 and <= 3 ? s.EolIndex : 1;
+        ChkTimestamp.IsChecked = s.ShowTimestamp;
     }
 
     // ---------------------------------------------------------------- 自动化验证入口
