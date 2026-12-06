@@ -78,7 +78,26 @@ static void iap_port_set_vtor(void)
  * 3. 运行期切升级模式
  *
  * 极简帧解析：只识别无负载的 CMD_ENTER_BOOT，其余字节直接忽略。
- * 帧结构见 docs/PROTOCOL_REFERENCE.md：AA 55 | SEQ(2) | CMD(1) | LEN(2) | CRC16(2)
+ *
+ * 帧格式（ENTER_BOOT 不带负载，LEN 必须为 0，故整帧固定 9 字节）：
+ *
+ *   AA 55    帧头                                      2 字节
+ *   SEQ      序号（小端）                              2 字节
+ *   CMD      命令字 0x40                               1 字节
+ *   LEN      负载长度，必须为 0                         2 字节
+ *   CRC16    CCITT-FALSE，覆盖 SEQ..LEN 共 5 字节       2 字节
+ *                                                     ---------
+ *                                                     合计 9 字节
+ *
+ *   实例：AA 55 00 00 40 00 00 A1 0C
+ *
+ * 状态机跨调用保持，故 AppBootCmd_Feed() 可按任意块大小投喂：
+ *
+ *   S_SYNC0 --AA--> S_SYNC1 --55--> S_HDR --收满5B且CMD=0x40,LEN=0-->
+ *   S_CRC_L --收1B--> S_CRC_H --CRC匹配--> enter_boot()（不返回）
+ *
+ *   累计收满 9 字节才可能触发；任一处不匹配即退回 S_SYNC0 重新同步。
+ *   data 为 NULL 或 len 为 0 时安全返回，不改变状态。
  * ========================================================================= */
 typedef enum
 {
@@ -127,6 +146,7 @@ void AppBootCmd_Feed(const uint8_t *data, uint32_t len)
     uint32_t i;
     uint16_t crc;
 
+    /* len 为 0 时循环不执行，状态不受影响；data 为 NULL 时直接返回 */
     if (data == NULL)
     {
         return;
@@ -162,7 +182,8 @@ void AppBootCmd_Feed(const uint8_t *data, uint32_t len)
             s_idx = (uint8_t)(s_idx + 1U);
             if (s_idx >= 5U)
             {
-                /* 只接受无负载的短帧，避免误判 */
+                /* 已收齐 SEQ(2)+CMD(1)+LEN(2)；只接受无负载的 ENTER_BOOT 帧，
+                 * LEN 非 0 或命令字不符一律退回重新同步，避免误判 */
                 if ((((uint16_t)s_hdr[3] | ((uint16_t)s_hdr[4] << 8)) == 0U) &&
                     (s_hdr[2] == CMD_ENTER_BOOT))
                 {
