@@ -109,7 +109,7 @@ REBOOT
 
 普通工程接入本 Bootloader 只需两步，无需修改 `main.c` 或 CubeMX 生成代码：
 
-1. 把 `App/Core/Src/iap_app_port.c` 复制进工程并加入 Keil；
+1. 把 `App/myCode/Software/iap_app_port.c` 复制进工程并加入 Keil；
 2. Keil `Options for Target → Target`：IROM1 Start `0x08020000`，Size `0x1E0000`。
 
 `iap_app_port.c` 内含两项必要配置：

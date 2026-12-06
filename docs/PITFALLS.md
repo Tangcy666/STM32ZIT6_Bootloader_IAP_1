@@ -31,7 +31,7 @@
 
 | 坑 | 症状 | 正确做法 |
 |---|---|---|
-| 镜像头数组放进头文件 | 链接报 `L6200E: Symbol multiply defined` | `const` 在 C 中默认外部链接，每个包含它的 `.c` 各生成一份。定义必须放在**单个 `.c`**（如 `iap_app_port.c`），头文件最多只能 `extern` 声明 |
+| 镜像头数组放进头文件 | 链接报 `L6200E: Symbol multiply defined` | `const` 在 C 中默认外部链接，每个包含它的 `.c` 各生成一份。定义必须放在**单个 `.c`**（如 `myCode/Software/iap_app_port.c`），头文件最多只能 `extern` 声明 |
 | 只改 `IAP_PAYLOAD_MAX` | 第一帧就收到 `NAK 0x01` | `IAP_DATA_MAX` 是独立常量，必须与 `IAP_PAYLOAD_MAX`、主机端 `CHUNK` 同步改 |
 | 用"读满 N 字节"的 API 读 ACK | 传输只有 14 KB/s | 按 `BytesToRead` / `in_waiting` **只读当前已到达的字节**。否则每帧白等一个超时，实测差 3 倍 |
 | 单帧跨 128 KB 块边界 | `DATA` 被拒绝 | 每帧长度要按块边界裁剪：`min(CHUNK, total-off, BLOCK-(off%BLOCK))` |

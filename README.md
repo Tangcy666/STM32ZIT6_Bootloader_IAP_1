@@ -38,10 +38,10 @@
 
 ```
 App/                   App 工程（独立 CubeMX 工程，Target: Test）
-  Core/                CubeMX 生成区
-    Src/iap_app_port.c 普通工程接入本 BL 的唯一必备文件（镜像头标记 + VTOR）
-    Src/app_bootcmd.c  可选的运行期切升级命令监听
-  myCode/              业务代码（Hardware / Software）
+  Core/                CubeMX 生成区（含 app_bootcmd.c）
+  myCode/              业务代码，CubeMX 不会清理本目录
+    Hardware/          uart / timer / DAC_DMA / AD9959 / HMI
+    Software/          iap_app_port.c（接入本 BL 的唯一必备文件）、logging 等
   Drivers/ Middlewares/
   MDK-ARM/             Test.uvprojx
   Test.ioc
@@ -181,7 +181,7 @@ python tools/iap_bench.py --port COM7 --sizes 64,128,512
 
 ### 4.1 第一步：加入 `iap_app_port.c`（唯一的必备文件）
 
-把 [`App/Core/Src/iap_app_port.c`](App/Core/Src/iap_app_port.c) 复制到你的工程，加入 Keil 工程即可。**不需要修改 `main.c` 或任何 CubeMX 生成的文件。**
+把 [`App/myCode/Software/iap_app_port.c`](App/myCode/Software/iap_app_port.c) 复制到你的工程，加入 Keil 工程即可。**不需要修改 `main.c` 或任何 CubeMX 生成的文件。**
 
 该文件承担两项必要职责：
 
