@@ -127,8 +127,8 @@ python tools/iap_host.py --port COM7 download App/MDK-ARM/Test/Test.hex --reboot
 图形界面提供已发布版本，无需编译：运行 `tools/IapGui/dist/IapGui.exe`。
 
 ```
-tools/IapGui/dist/          已发布版本，共约 340 KB
-├── IapGui.exe              可执行文件
+tools/IapGui/dist/          已发布版本，共约 390 KB
+├── IapGui.exe              可执行文件（已内嵌应用图标）
 ├── *.dll / *.json          依赖文件
 └── 使用说明.txt
 ```

@@ -26,6 +26,7 @@ cd tools/IapGui
 dotnet build                     # 调试
 dotnet run                       # 直接运行
 ./publish.sh                     # 重新生成 dist/（推荐）
+python make_icon.py              # 重新生成图标（可选）
 ```
 
 `publish.sh` 做了两件关键的事：
@@ -120,6 +121,27 @@ phase=重启并等待 App 启动…
 percent=100%
 result=OK
 ```
+
+## 图标
+
+`app.ico` 由 `make_icon.py` 脚本生成，非位图素材，可随时重新生成：
+
+```bash
+python make_icon.py      # 输出 app.ico（9 个尺寸）与 app-256.png
+```
+
+设计为蓝底圆角方块 + 白色上传箭头 + 底部托盘线，含义是固件上传/更新。
+每个尺寸独立按 8 倍超采样绘制再缩放，16px 下另有加粗、加大间距的参数，
+避免缩到小尺寸后箭头与托盘粘连。
+
+接入方式有两处，缺一不可：
+
+| 位置 | 作用 |
+|---|---|
+| `<ApplicationIcon>app.ico</ApplicationIcon>` | exe 文件本身的图标（资源管理器、任务栏固定项） |
+| `<Resource Include="app.ico" />` + 窗口 `Icon="app.ico"` | 运行时标题栏与任务栏按钮的图标 |
+
+只设 `ApplicationIcon` 时，exe 图标正确，但窗口标题栏仍显示默认图标。
 
 ## 布局注意事项
 
