@@ -40,6 +40,7 @@ public partial class TerminalView : UserControl
     private Decoder _dec;
     private bool _hexView;
     private bool _trimNotified;
+    private bool _atLineStart = true;   // 光标是否在行首，决定本地回显要不要先补换行
     private int _hexCol;            // HEX 视图的行内列号，用于跨批次保持 16 字节对齐
     private int _shownChars;        // 已显示的字符数，避免频繁读 TextBox.Text
     private long _rxBytes;
@@ -107,6 +108,7 @@ public partial class TerminalView : UserControl
         _dec.Reset();
         _hexCol = 0;
         _shownChars = 0;
+        _atLineStart = true;
         _rxBytes = 0;
         _trimNotified = false;
         TxtTrimHint.Visibility = Visibility.Collapsed;
@@ -134,6 +136,7 @@ public partial class TerminalView : UserControl
 
         TxtRx.AppendText(sb.ToString());
         _shownChars += sb.Length;
+        _atLineStart = sb[^1] == '\n';
 
         EnforceCap();
         if (ChkAutoScroll.IsChecked == true) TxtRx.ScrollToEnd();
@@ -188,6 +191,7 @@ public partial class TerminalView : UserControl
 
         TxtRx.Text = t[cut..];
         _shownChars = TxtRx.Text.Length;
+        _atLineStart = t[^1] == '\n';
 
         if (!_trimNotified)
         {
@@ -241,6 +245,7 @@ public partial class TerminalView : UserControl
         _dec.Reset();
         _hexCol = 0;
         _shownChars = 0;
+        _atLineStart = true;
 
         byte[] all = _raw.ToArray();
         if (all.Length == 0) return;
@@ -249,6 +254,7 @@ public partial class TerminalView : UserControl
         AppendTo(sb, all);
         TxtRx.AppendText(sb.ToString());
         _shownChars = sb.Length;
+        _atLineStart = sb[^1] == '\n';
 
         if (ChkAutoScroll.IsChecked == true) TxtRx.ScrollToEnd();
     }
@@ -331,7 +337,17 @@ public partial class TerminalView : UserControl
     {
         if (ChkShowTx.IsChecked != true) return;
 
-        var sb = new StringBuilder("→ ");
+        var sb = new StringBuilder();
+
+        // 另起一行：接收数据未必以换行结尾（文本流无换行、HEX 行未凑满 16 字节时尤其明显），
+        // 不补换行就会接在上一行末尾，把两条记录粘成一条。
+        if (!_atLineStart)
+        {
+            sb.Append('\n');
+            _hexCol = 0;      // 视觉上已换行，HEX 的 16 字节对齐从新行重新计
+        }
+
+        sb.Append("→ ");
 
         if (_hexView)
         {
@@ -352,6 +368,7 @@ public partial class TerminalView : UserControl
         }
 
         sb.Append('\n');
+        _atLineStart = true;
 
         TxtRx.AppendText(sb.ToString());
         _shownChars += sb.Length;
@@ -457,10 +474,14 @@ public partial class TerminalView : UserControl
     /// <summary>发送后是否清空输入框。由主窗口在保存设置时读取。</summary>
     public bool ClearInputAfterSend => ChkClearAfterSend.IsChecked == true;
 
+    /// <summary>当前行尾选择：0 无 / 1 CRLF / 2 LF / 3 CR。</summary>
+    public int EolIndex => CmbEol.SelectedIndex >= 0 ? CmbEol.SelectedIndex : 1;
+
     /// <summary>把持久化的界面偏好应用到控件。</summary>
     public void ApplySettings(IapGui.Settings.AppSettings s)
     {
         ChkClearAfterSend.IsChecked = s.ClearInputAfterSend;
+        CmbEol.SelectedIndex = s.EolIndex is >= 0 and <= 3 ? s.EolIndex : 1;
     }
 
     // ---------------------------------------------------------------- 自动化验证入口

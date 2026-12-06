@@ -23,6 +23,9 @@ public sealed class AppSettings
     /// <summary>串口终端发送后是否清空输入框。默认清空，便于连续输入。</summary>
     public bool ClearInputAfterSend { get; set; } = true;
 
+    /// <summary>串口终端发送行尾：0 无 / 1 CRLF / 2 LF / 3 CR。默认 CRLF。</summary>
+    public int EolIndex { get; set; } = 1;
+
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
     public static string Dir => Path.Combine(
@@ -48,6 +51,7 @@ public sealed class AppSettings
         // 规范化：非法取值回落到默认，避免上层到处判空
         if (s.LastMode is not ("Download" or "Terminal")) s.LastMode = "Download";
         if (s.Baud <= 0) s.Baud = 460800;
+        if (s.EolIndex is < 0 or > 3) s.EolIndex = 1;
         s.Port ??= string.Empty;
         return s;
     }

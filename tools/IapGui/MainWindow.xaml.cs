@@ -545,6 +545,7 @@ public partial class MainWindow : Window
         _settings.Baud = CmbBaud.SelectedItem is string s && int.TryParse(s, out int b)
             ? b : 460800;
         _settings.ClearInputAfterSend = TermView.ClearInputAfterSend;
+        _settings.EolIndex = TermView.EolIndex;
         _settings.Save();
     }
 
