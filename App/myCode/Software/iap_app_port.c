@@ -219,21 +219,20 @@ void AppBootCmd_Feed(const uint8_t *data, uint32_t len)
 }
 
 /* ===========================================================================
- * 4. 无状态整块扫描（缓冲区需复用时的版本）
+ * 4. 无状态开头校验（整块传入且命令位于数据开头时使用）
  *
- * 与上一节的差别：不依赖 s_state，每次对传入的整块内容做完整查找。
- * 适用于"接收缓冲区还要交给别的解析逻辑，不能边读边消费"的场合。
+ * 与上一节的差别：不依赖 s_state，只比较传入数据的前 9 字节，O(1)。
+ * 适用于接收侧按整帧交付、IAP 命令固定位于开头的场合。
  *
- * 代价是每次调用都从头扫，复杂度 O(len)；9 字节帧在数十字节缓冲区内，
- * 开销可忽略。因为无状态，重复调用同一块内容不会破坏解析。
+ * 因为无状态，重复调用同一块内容结果一致；不消费缓冲区，调用方
+ * 可继续用同一块数据做其它解析。
  *
  * 命中判据与有状态版完全一致：帧头 + CMD + LEN==0 + CRC16。
  * ========================================================================= */
 #define IAP_CMD_FRAME_LEN   9U
 
-void AppBootCmd_Scan(const uint8_t *buf, uint32_t len)
+void AppBootCmd_Check(const uint8_t *buf, uint32_t len)
 {
-    uint32_t i;
     uint16_t crc_rx;
 
     if (buf == NULL)
@@ -241,32 +240,29 @@ void AppBootCmd_Scan(const uint8_t *buf, uint32_t len)
         return;
     }
 
-    /* 不足一个完整帧，直接返回；补齐后再次调用即可 */
+    /* 不足一个完整帧，直接返回 */
     if (len < IAP_CMD_FRAME_LEN)
     {
         return;
     }
 
-    for (i = 0U; (i + IAP_CMD_FRAME_LEN) <= len; i++)
+    /* 帧布局：AA 55 | SEQ(2) | CMD(1) | LEN(2) | CRC16(2) */
+    if ((buf[0] != 0xAAU) || (buf[1] != 0x55U))
     {
-        /* 帧布局：AA 55 | SEQ(2) | CMD(1) | LEN(2) | CRC16(2) */
-        if ((buf[i] != 0xAAU) || (buf[i + 1U] != 0x55U))
-        {
-            continue;
-        }
-        if (buf[i + 4U] != CMD_ENTER_BOOT)
-        {
-            continue;
-        }
-        if ((buf[i + 5U] != 0U) || (buf[i + 6U] != 0U))
-        {
-            continue;
-        }
+        return;
+    }
+    if (buf[4] != CMD_ENTER_BOOT)
+    {
+        return;
+    }
+    if ((buf[5] != 0U) || (buf[6] != 0U))
+    {
+        return;
+    }
 
-        crc_rx = (uint16_t)((uint16_t)buf[i + 7U] | ((uint16_t)buf[i + 8U] << 8));
-        if (crc_rx == crc16_ccitt(&buf[i + 2U], 5U))
-        {
-            enter_boot();        /* 不返回 */
-        }
+    crc_rx = (uint16_t)((uint16_t)buf[7] | ((uint16_t)buf[8] << 8));
+    if (crc_rx == crc16_ccitt(&buf[2], 5U))
+    {
+        enter_boot();        /* 不返回 */
     }
 }

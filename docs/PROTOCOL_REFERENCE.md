@@ -119,7 +119,7 @@ REBOOT
 |---|---|---|
 | 镜像头槽位 | 在 `0x08020400` 放置 32 B `"KEIL"`，供 Bootloader 识别调试器直烧的镜像 | `__attribute__((used, section(".ARM.__at_0x08020400")))` 的 32 B 数组 |
 | 向量表基址 | 在 `main()` 之前把 `SCB->VTOR` 指向 App 区，替代 `VECT_TAB_OFFSET` 宏 | `__attribute__((constructor))` |
-| 命令监听 | 监听 `CMD 0x40`，写请求标志并软复位 | `AppBootCmd_Feed()` 有状态增量投喂 / `AppBootCmd_Scan()` 无状态整块扫描，均自带帧同步与 CRC16 |
+| 命令监听 | 监听 `CMD 0x40`，写请求标志并软复位 | `AppBootCmd_Feed()` 有状态增量投喂 / `AppBootCmd_Check()` 无状态只看开头，均自带校验 |
 
 > `const` 在 C 中默认是外部链接，因此镜像头数组**不可**放在头文件里被多个 `.c` 包含，
 > 否则链接报 `L6200E: Symbol multiply defined`（已实测）。
