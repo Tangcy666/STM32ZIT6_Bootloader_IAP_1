@@ -45,4 +45,36 @@
  */
 void AppBootCmd_Feed(const uint8_t *data, uint32_t len);
 
+/**
+ * @brief  在**整个缓冲区**中查找"进入升级模式"帧（无状态）
+ * @param  buf  缓冲区首地址
+ * @param  len  缓冲区有效字节数；**必须显式给出，不可用 strlen() 求**
+ *
+ * 与 AppBootCmd_Feed() 的区别：
+ *
+ *   AppBootCmd_Feed()  有状态，按"增量投喂"设计，适合取出后即消费的环形缓冲；
+ *   AppBootCmd_Scan()  无状态，每次扫描整块内容，适合缓冲区还要用于其它解析的场合。
+ *
+ * 因为无状态，重复调用同一缓冲区结果一致，不会因重复投喂而错位。
+ * 帧可以出现在缓冲区任意位置，但必须完整落在缓冲区内；
+ * 若只到一半（例如末尾只有前 5 字节），本次不命中，补齐后再扫即可。
+ *
+ * 最小帧长 9 字节：
+ *
+ *   AA 55    帧头                                      2 字节
+ *   SEQ      序号（小端）                              2 字节
+ *   CMD      命令字 0x40                               1 字节
+ *   LEN      负载长度，必须为 0                         2 字节
+ *   CRC16    CCITT-FALSE，覆盖 SEQ..LEN 共 5 字节       2 字节
+ *                                                     ---------
+ *                                                     合计 9 字节
+ *
+ * 命中时写入 BOOT_REQ_ADDR 并软复位，不返回；未命中时正常返回。
+ *
+ * @warning 帧内第 3、4、6、7 字节为 0x00（SEQ 与 LEN 均为 0），
+ *          因此**不可**对缓冲区使用 strlen()：它会在第 2 字节处截断，
+ *          实际只传入 2 字节，永远无法命中。必须另行记录长度。
+ */
+void AppBootCmd_Scan(const uint8_t *buf, uint32_t len);
+
 #endif /* IAP_APP_PORT_H */
