@@ -70,4 +70,28 @@ term 选项：--send / --send-hex / --expect / --duration / --eol / --enc / --he
 全局选项：--port（默认 COM3）、--baud（默认 460800）、--json、--help、--version
 退出码：0 成功，1 运行时失败，2 参数错误，3 --expect 超时未匹配
 
+给 AI / 自动化脚本用
+--------------------
+AI 或脚本调用时统一加 --json：stdout 只输出一个 JSON 对象，不必解析人类可读文本。
+
+推荐调用顺序：
+  1) IapCli ports                                查询可用串口
+  2) IapCli --port COM3 --json ping              握手，确认设备 / Bootloader 版本
+  3) IapCli --port COM3 term --send "AT+RST" --expect "ready" --duration 5 --json
+       发一条指令并等待关键字；命中立即返回（通常几毫秒），不读键盘
+  4) IapCli --port COM3 --json download App.hex --enter --reboot
+       设备在 App 也会自动切入 Bootloader 再下载
+
+输出约定：
+  - 成功：{"ok":true,"command":"...","result":...}
+  - 失败：{"ok":false,"error":"..."}，退出码 1（运行时）或 2（参数错误）
+  - term --expect 超时：{"ok":false,...,"matched":false}，退出码 3
+  - term 的结果同时提供 received（文本）与 received_hex（十六进制）
+  - --json 时下载进度自动静默，stdout 不会混入其它内容；提示信息走 stderr
+
+term 的批处理模式不会读键盘，适合无终端环境（CI、AI 工具调用）；
+需要人工实时收发时直接运行 IapCli --port COM3 term（Ctrl+C 退出）。
+--send 默认追加 CRLF；--send-hex 发送原始字节、不追加行尾。
+完整参数见 IapCli --help。所有行为由命令行参数决定，不读取任何配置文件。
+
 日志区右键可清空或复制全部。
