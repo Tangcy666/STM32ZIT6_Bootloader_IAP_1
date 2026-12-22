@@ -66,9 +66,44 @@ STM32H743 IAP 上位机
   IapCli --port COM3 term                    (交互收发，Ctrl+C 退出)
 
 命令：ping / info / enter-boot / reboot / download / read / bench / term / ports
-term 选项：--send / --send-hex / --expect / --duration / --eol / --enc / --hex / --ts
+term 选项：--send / --send-hex / --expect / --duration / --eol / --enc / --hex / --ts / --noecho
 全局选项：--port（默认 COM3）、--baud（默认 460800）、--json、--help、--version
 退出码：0 成功，1 运行时失败，2 参数错误，3 --expect 超时未匹配
+
+各命令什么时候用
+----------------
+  ports       看电脑上现有哪些串口（换机器或刚插上设备时先查）
+  ping        确认设备在线、读 Bootloader 版本；下载前先握手排查链路
+  info        看当前镜像大小与是否有效；升级前后对比
+  enter-boot  设备在跑 App，需要它进入升级模式（之后可 info / download）
+  reboot      重启设备；也可在 download 时加 --reboot 自动完成
+  download    升级固件。设备在 App 时加 --enter 自动切入；加 --reboot 完成后重启
+  read        读一段 Flash：核对 0x08020400 的镜像头、检查写入是否正确
+  bench       比较不同镜像尺寸的擦除/传输耗时；会覆盖 App 区，测完须重下真实固件
+  term        不走 IAP 协议的普通串口收发（三种形态见下）
+
+term 三种形态什么时候用
+-----------------------
+  批处理  给出 --send / --send-hex / --expect / --duration / --json 之一时进入
+          发指令等应答：AT 指令、设备命令行交互、脚本或 AI 自动验证
+          例：IapCli --port COM3 term --send "AT+RST" --expect "ready" --duration 5
+  管道    stdin 被重定向且没有 --send 时进入
+          把文件或上一条命令的输出作为原始字节发给设备
+          例：printf 'PING\r\n' | IapCli --port COM3 term --duration 1 --json
+  交互    终端里直接运行、不带上述参数时进入
+          人工实时调试：按键即发、串口数据实时打印、Ctrl+C 退出
+          例：IapCli --port COM3 term
+
+term 各选项什么时候用
+---------------------
+  --send-hex  要发原始字节（如协议帧 AA 55 00 00 40 00 00 A1 0C）而不是文本时
+  --expect    需要等设备回应某个关键字（"OK"、"ready"）再继续时，比固定 --duration 更快
+  --duration  最长等多久（秒）；有 --expect 时默认 3，否则默认 1
+  --hex       设备输出是二进制而不是文本时（接收按十六进制显示）
+  --ts        需要看每批数据的到达时刻/间隔时（接收加时间戳）
+  --eol       对方要求特定行尾时；默认 --send 追加 CRLF，纯管道不追加
+  --enc       设备用 GBK 等非 UTF-8 编码时
+  --noecho    交互模式下不想本地回显按键（由设备负责回显）时
 
 给 AI / 自动化脚本用
 --------------------

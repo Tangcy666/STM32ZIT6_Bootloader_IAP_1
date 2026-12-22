@@ -216,7 +216,7 @@ IapCli.exe --port COM3 bench --sizes 64,128,512
 | `term [选项]` | 普通串口终端：`--send` / `--send-hex` / `--expect` / `--duration`，也支持管道与交互（Ctrl+C 退出） |
 | `ports` | 列出可用串口 |
 
-全局选项 `--port`（默认 COM3）、`--baud`（默认 460800）、`--json`（stdout 只输出一个 JSON 对象，便于机器解析）。退出码 0 成功 / 1 运行时失败 / 2 参数错误 / 3 `--expect` 超时，适合脚本与 AI 调用。详见 [`tools/IapCli/README.md`](tools/IapCli/README.md)。
+全局选项 `--port`（默认 COM3）、`--baud`（默认 460800）、`--json`（stdout 只输出一个 JSON 对象，便于机器解析）。退出码 0 成功 / 1 运行时失败 / 2 参数错误 / 3 `--expect` 超时，适合脚本与 AI 调用。各命令、`term` 三种形态（批处理 / 管道 / 交互）与各选项的适用场景见 `dist/使用说明.txt`，参数细节见 [`tools/IapCli/README.md`](tools/IapCli/README.md)。
 
 面向 AI 的一次调用示例（发命令、等关键字、拿结构化结果）：
 

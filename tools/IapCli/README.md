@@ -23,6 +23,22 @@ IapCli [--port COM3] [--baud 460800] [--json] <命令> [参数]
 | `read <addr> <len>` | 读 Flash，地址为十六进制（如 `0x08020400`） |
 | `bench [--sizes 64,128,512] [--enter]` | 分尺寸测速（会用合成镜像覆盖 App 区） |
 
+**什么时候用哪个**
+
+| 想做的事 | 用哪个 |
+|---|---|
+| 看电脑上有哪些串口 | `ports` |
+| 确认设备在线 / 看 Bootloader 版本 | `ping` |
+| 看当前镜像大小与是否有效 | `info` |
+| 设备在跑 App，要它进升级模式 | `enter-boot`，或直接 `download --enter` |
+| 升级固件 | `download <file> --enter --reboot` |
+| 核对镜像头 / 写入结果 | `read 0x08020400 32` |
+| 比较不同尺寸的擦写速度（会覆盖 App 区） | `bench --sizes 64,128,512` |
+| 重启设备 | `reboot` |
+| 发指令等应答（AT / 设备命令行） | `term --send "..." --expect "..." --duration N` |
+| 把文件 / 管道输出发给设备 | `some-cmd \| IapCli term` |
+| 人工实时收发 | `IapCli term` |
+
 ### 普通串口终端 `term`
 
 裸串口收发，不解析协议：
