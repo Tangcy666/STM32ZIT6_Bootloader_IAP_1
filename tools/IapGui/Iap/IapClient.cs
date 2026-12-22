@@ -32,6 +32,9 @@ public static class IapProtocol
     /// <summary>每帧数据长度，对应固件 IAP_DATA_MAX=2048（帧总载 2052）。</summary>
     public const int Chunk = 2048;
 
+    /// <summary>设备 READ 单帧上限（BL handle_read 校验 1..32）；客户端按此自动分片。</summary>
+    public const int ReadChunk = 32;
+
     /// <summary>编程块，与擦除扇区等大；也是块边界对齐的单位。</summary>
     public const int Block = 0x20000;
 
@@ -255,7 +258,7 @@ public sealed class IapClient : IDisposable
                           CancellationToken ct = default)
     {
         payload ??= Array.Empty<byte>();
-        string lastErr = "timeout";
+        string lastErr = "无响应";
 
         for (int attempt = 0; attempt < IapProtocol.Retry; attempt++)
         {
@@ -266,21 +269,59 @@ public sealed class IapClient : IDisposable
             if (got is null) { lastErr = "无响应"; continue; }
             var (rseq, rcmd, rpl) = got.Value;
 
+            // App 运行时会原样回显串口收到的字节：解析出来就是主机刚发出的请求帧
+            // （seq 相同、cmd 没有应答位、负载相同）。这不是链路错误，重试也不会变成
+            // Bootloader，直接抛出可操作的提示，避免误报"帧不匹配"。
+            if (rseq == seq && rcmd == cmd && rpl.AsSpan().SequenceEqual(payload))
+            {
+                throw new IapException(
+                    "设备未处于 Bootloader：收到请求帧回显（App 正在运行）。" +
+                    "请先执行 enter-boot，或对 ping/info/read/download/bench 加 --enter");
+            }
+
             if (rseq != seq || rcmd != (byte)(cmd | IapProtocol.RspFlag))
             {
-                lastErr = $"帧不匹配 seq={rseq} cmd=0x{rcmd:X2}";
+                lastErr = $"帧不匹配：期望 seq={seq} cmd=0x{(byte)(cmd | IapProtocol.RspFlag):X2}，" +
+                          $"收到 seq={rseq} cmd=0x{rcmd:X2}";
                 continue;
             }
 
-            // NAK：长度 5 且首字节 0x01（PING/INFO 除外，它们的正常应答也可能以 0x01 开头）
-            if (rpl.Length == 5 && rpl[0] == 0x01 && cmd != IapProtocol.CmdPing && cmd != IapProtocol.CmdInfo)
+            // NAK：长度 5 且首字节 0x01。
+            // PING/INFO 的正常应答可能以 0x01 开头；READ 的成功应答就是原始数据，
+            // 也可能恰好是 5 字节且以 0x01 开头，故 READ 在 ReadOnce 中按长度判定。
+            if (rpl.Length == 5 && rpl[0] == 0x01 && cmd != IapProtocol.CmdPing
+                && cmd != IapProtocol.CmdInfo && cmd != IapProtocol.CmdRead)
             {
-                uint extra = BitConverter.ToUInt32(rpl, 1);
-                throw new IapException($"NAK err=0x{rpl[0]:X2} extra=0x{extra:X8}");
+                throw NackException(cmd, rpl);
             }
             return rpl;
         }
+
+        if (lastErr == "无响应")
+        {
+            throw new IapException(
+                $"命令 0x{cmd:X2} 失败：无响应（设备可能未在 Bootloader，或串口/波特率不正确；" +
+                "请先执行 enter-boot 或加 --enter）");
+        }
         throw new IapException($"命令 0x{cmd:X2} 失败：{lastErr}");
+    }
+
+    /// <summary>把设备的 5 字节 NAK（err + extra(4)）转成可读异常。</summary>
+    private static IapException NackException(byte cmd, byte[] rpl)
+    {
+        byte err = rpl[0];
+        uint extra = BitConverter.ToUInt32(rpl, 1);
+        string name = err switch
+        {
+            0x01 => "参数错误",
+            0x02 => "状态错误",
+            0x03 => "CRC 校验失败",
+            0x04 => "Flash 操作失败",
+            0x05 => "偏移不连续",
+            _ => "未知错误",
+        };
+        string hint = cmd == IapProtocol.CmdRead ? "；READ 单帧长度须为 1..32 字节" : "";
+        return new IapException($"NAK err=0x{err:X2}（{name}） extra=0x{extra:X8}{hint}");
     }
 
     // ---------------------------------------------------------------- 命令
@@ -331,12 +372,41 @@ public sealed class IapClient : IDisposable
         Request(IapProtocol.CmdEnd, payload, 10000, ct);
     }
 
-    public byte[] Read(uint addr, ushort len)
+    /// <summary>
+    /// 读内存/Flash。设备单帧上限 32 B，这里自动按 32 B 分片并拼接，调用方可一次读任意长度。
+    /// 设备只校验长度、不校验地址：未编程 Flash 读回 0xFF，读未映射地址可能令设备无响应。
+    /// </summary>
+    public byte[] Read(uint addr, int len)
+    {
+        if (len <= 0) throw new IapException("读长度须为正整数");
+
+        byte[] result = new byte[len];
+        int done = 0;
+        while (done < len)
+        {
+            int n = Math.Min(IapProtocol.ReadChunk, len - done);
+            byte[] pl = ReadOnce((uint)(addr + (uint)done), n);
+            Buffer.BlockCopy(pl, 0, result, done, n);
+            done += n;
+        }
+        return result;
+    }
+
+    /// <summary>单个 READ 请求（len 须为 1..32）。</summary>
+    private byte[] ReadOnce(uint addr, int len)
     {
         byte[] payload = new byte[6];
         BitConverter.GetBytes(addr).CopyTo(payload, 0);
-        BitConverter.GetBytes(len).CopyTo(payload, 4);
-        return Request(IapProtocol.CmdRead, payload);
+        BitConverter.GetBytes((ushort)len).CopyTo(payload, 4);
+        byte[] rpl = Request(IapProtocol.CmdRead, payload);
+
+        if (rpl.Length != len)
+        {
+            // 正常 1..32 的请求不会收到 NAK；走到这里说明设备返回了异常应答
+            if (rpl.Length == 5 && rpl[0] == 0x01) throw NackException(IapProtocol.CmdRead, rpl);
+            throw new IapException($"读应答长度不符：请求 {len} B，收到 {rpl.Length} B");
+        }
+        return rpl;
     }
 
     /// <summary>重启命令无应答，发完即返回。</summary>

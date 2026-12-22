@@ -36,6 +36,7 @@ APP_MAX_SIZE = 15 * 0x20000
 HDR_OFFSET = 0x400
 HDR_SIZE = 32
 CHUNK = 2048          # 与固件 IAP_PAYLOAD_MAX 对应：4 B offset + 2048 B 数据
+READ_CHUNK = 32       # 设备 READ 单帧上限（BL handle_read 校验 1..32）
 BLOCK = 0x20000
 
 ACK_TIMEOUT = 1.5          # 覆盖 128 KB 块编程 410-820 ms
@@ -104,9 +105,19 @@ class BL:
                 time.sleep(0.002)
         return None
 
+    @staticmethod
+    def _nak_error(cmd: int, rpl: bytes) -> RuntimeError:
+        err = rpl[0]
+        extra = struct.unpack_from("<I", rpl, 1)[0]
+        names = {0x01: "参数错误", 0x02: "状态错误", 0x03: "CRC 校验失败",
+                 0x04: "Flash 操作失败", 0x05: "偏移不连续"}
+        hint = "；READ 单帧长度须为 1..32 字节" if cmd == CMD_READ else ""
+        return RuntimeError(f"NAK err=0x{err:02X}（{names.get(err, '未知错误')}）"
+                            f" extra=0x{extra:08X}{hint}")
+
     def request(self, cmd: int, payload: bytes = b"", timeout: float = ACK_TIMEOUT):
         """返回 (ok, payload)；失败抛异常"""
-        last_err = "timeout"
+        last_err = "no response"
         for _ in range(RETRY):
             seq = self._send(cmd, payload)
             got = self._read_frame(timeout)
@@ -114,14 +125,23 @@ class BL:
                 last_err = "no response"
                 continue
             rseq, rcmd, rpl = got
+            # App 运行时会原样回显请求帧（seq 相同、cmd 无应答位、负载相同）
+            if rseq == seq and rcmd == cmd and rpl == payload:
+                raise RuntimeError("设备未处于 Bootloader：收到请求帧回显（App 正在运行）。"
+                                   "请先执行 enter-boot")
             if rseq != seq or rcmd != (cmd | RSP_FLAG):
-                last_err = f"unexpected frame seq={rseq} cmd=0x{rcmd:02X}"
+                last_err = (f"帧不匹配：期望 seq={seq} cmd=0x{cmd | RSP_FLAG:02X}，"
+                            f"收到 seq={rseq} cmd=0x{rcmd:02X}")
                 continue
-            if len(rpl) >= 1 and rpl[0] == 0x01 and len(rpl) == 5 and cmd not in (CMD_PING, CMD_INFO):
-                err = rpl[0]
-                extra = struct.unpack_from("<I", rpl, 1)[0]
-                raise RuntimeError(f"NAK err=0x{err:02X} extra=0x{extra:08X}")
+            # NAK：长度 5 且首字节 0x01。PING/INFO 正常应答可能以 0x01 开头；
+            # READ 成功应答是原始数据，也可能恰好 5 字节以 0x01 开头，由 read() 按长度判定
+            if (len(rpl) == 5 and rpl[0] == 0x01
+                    and cmd not in (CMD_PING, CMD_INFO, CMD_READ)):
+                raise self._nak_error(cmd, rpl)
             return True, rpl
+        if last_err == "no response":
+            raise RuntimeError(f"cmd 0x{cmd:02X} failed: 无响应（设备可能未在 Bootloader，"
+                               "或串口/波特率不正确；请先执行 enter-boot）")
         raise RuntimeError(f"cmd 0x{cmd:02X} failed: {last_err}")
 
     def ping(self):
@@ -149,6 +169,24 @@ class BL:
     def reboot(self):
         self._send(CMD_REBOOT, b"")
         time.sleep(0.2)
+
+    def read(self, addr: int, length: int) -> bytes:
+        """读内存/Flash。设备单帧上限 32 B，这里自动分片拼接。
+        设备只校验长度、不校验地址：未编程区读回 0xFF，未映射地址可能令设备无响应。"""
+        if length <= 0:
+            raise ValueError("读长度须为正整数")
+        out = bytearray()
+        done = 0
+        while done < length:
+            n = min(READ_CHUNK, length - done)
+            _, pl = self.request(CMD_READ, struct.pack("<IH", addr + done, n))
+            if len(pl) != n:
+                if len(pl) == 5 and pl[0] == 0x01:
+                    raise self._nak_error(CMD_READ, pl)
+                raise RuntimeError(f"读应答长度不符：请求 {n} B，收到 {len(pl)} B")
+            out.extend(pl)
+            done += n
+        return bytes(out)
 
 
 def load_image(path: str) -> bytes:
@@ -297,8 +335,9 @@ def main():
 
         elif args.cmd == "read":
             addr = int(args.addr, 0)
-            _, pl = dev.request(CMD_READ, struct.pack("<IH", addr, args.len))
-            print(pl.hex(" "))
+            if args.len <= 0 or args.len > 4096:
+                raise SystemExit("长度须为 1..4096 的整数（设备单帧上限 32 B，主机自动分片）")
+            print(dev.read(addr, args.len).hex(" "))
     finally:
         dev.close()
 

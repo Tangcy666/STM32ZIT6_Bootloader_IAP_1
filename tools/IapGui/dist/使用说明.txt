@@ -59,7 +59,9 @@ STM32H743 IAP 上位机
 同一目录下的 IapCli.exe 提供命令行方式，适合脚本与 AI 调用：
 
   IapCli --port COM3 ping
+  IapCli --port COM3 --json ping --enter      设备在跑 App 时自动切入 Bootloader
   IapCli --port COM3 --json info
+  IapCli --port COM3 read 0x08020000 64       读 64 字节（自动分 2 帧，每帧 32 B）
   IapCli --port COM3 download App.hex --enter --reboot
   IapCli --port COM3 bench --sizes 64,128,512 --json
   IapCli --port COM3 term --send "AT" --expect OK --duration 5 --json
@@ -67,18 +69,28 @@ STM32H743 IAP 上位机
 
 命令：ping / info / enter-boot / reboot / download / read / bench / term / ports
 term 选项：--send / --send-hex / --expect / --duration / --eol / --enc / --hex / --ts / --noecho
-全局选项：--port（默认 COM3）、--baud（默认 460800）、--json、--help、--version
+全局选项：--port（默认 COM3）、--baud（默认 460800）、--enter、--json、--help、--version
 退出码：0 成功，1 运行时失败，2 参数错误，3 --expect 超时未匹配
+
+注意：
+  - 设备运行 App 时会原样回显串口数据。此时 IapCli 会明确报「设备未处于 Bootloader：
+    收到请求帧回显（App 正在运行）」，加 --enter 或先执行 enter-boot 即可。
+  - read 的 len 为 1..4096，内部按设备上限 32 B/帧自动分片。
+  - READ 只校验长度、不校验地址：未编程 Flash 读回 FF，读未映射地址可能令设备无响应。
 
 各命令什么时候用
 ----------------
   ports       看电脑上现有哪些串口（换机器或刚插上设备时先查）
   ping        确认设备在线、读 Bootloader 版本；下载前先握手排查链路
+              设备在跑 App 时加 --enter 自动切入
   info        看当前镜像大小与是否有效；升级前后对比
+              设备在跑 App 时加 --enter 自动切入
   enter-boot  设备在跑 App，需要它进入升级模式（之后可 info / download）
   reboot      重启设备；也可在 download 时加 --reboot 自动完成
   download    升级固件。设备在 App 时加 --enter 自动切入；加 --reboot 完成后重启
-  read        读一段 Flash：核对 0x08020400 的镜像头、检查写入是否正确
+  read        读内存/Flash：核对 0x08020400 的镜像头、检查写入是否正确
+              len 取 1..4096，自动按 32 B/帧分片；设备不校验地址，未编程区读回 FF
+              设备在跑 App 时加 --enter 自动切入
   bench       比较不同镜像尺寸的擦除/传输耗时；会覆盖 App 区，测完须重下真实固件
   term        不走 IAP 协议的普通串口收发（三种形态见下）
 
@@ -111,10 +123,11 @@ AI 或脚本调用时统一加 --json：stdout 只输出一个 JSON 对象，不
 
 推荐调用顺序：
   1) IapCli ports                                查询可用串口
-  2) IapCli --port COM3 --json ping              握手，确认设备 / Bootloader 版本
-  3) IapCli --port COM3 term --send "AT+RST" --expect "ready" --duration 5 --json
+  2) IapCli --port COM3 --json ping --enter      握手；设备在跑 App 也会自动切入 Bootloader
+  3) IapCli --port COM3 --json info --enter      查看镜像信息
+  4) IapCli --port COM3 term --send "AT+RST" --expect "ready" --duration 5 --json
        发一条指令并等待关键字；命中立即返回（通常几毫秒），不读键盘
-  4) IapCli --port COM3 --json download App.hex --enter --reboot
+  5) IapCli --port COM3 --json download App.hex --enter --reboot
        设备在 App 也会自动切入 Bootloader 再下载
 
 输出约定：

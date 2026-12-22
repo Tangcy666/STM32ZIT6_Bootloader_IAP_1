@@ -15,12 +15,12 @@ IapCli [--port COM3] [--baud 460800] [--json] <命令> [参数]
 
 | 命令 | 说明 |
 |---|---|
-| `ping` | 握手，打印 Bootloader 版本 |
-| `info` | 查询基址 / 容量 / 已装长度 / 镜像有效 |
+| `ping [--enter]` | 握手，打印 Bootloader 版本 |
+| `info [--enter]` | 查询基址 / 容量 / 已装长度 / 镜像有效 |
 | `enter-boot` | 让运行中的 App 切入 Bootloader |
 | `reboot` | 重启设备 |
 | `download <file> [--reboot] [--enter]` | 下载 `.hex`/`.bin`；`--enter` 先切入 Bootloader，`--reboot` 完成后重启 |
-| `read <addr> <len>` | 读 Flash，地址为十六进制（如 `0x08020400`） |
+| `read <addr> <len> [--enter]` | 读内存/Flash，地址为十六进制（如 `0x08020400`）；`len` 1..4096，自动按设备上限 32 B/帧分片 |
 | `bench [--sizes 64,128,512] [--enter]` | 分尺寸测速（会用合成镜像覆盖 App 区） |
 
 **什么时候用哪个**
@@ -28,11 +28,11 @@ IapCli [--port COM3] [--baud 460800] [--json] <命令> [参数]
 | 想做的事 | 用哪个 |
 |---|---|
 | 看电脑上有哪些串口 | `ports` |
-| 确认设备在线 / 看 Bootloader 版本 | `ping` |
-| 看当前镜像大小与是否有效 | `info` |
+| 确认设备在线 / 看 Bootloader 版本 | `ping`（App 在跑时加 `--enter`） |
+| 看当前镜像大小与是否有效 | `info`（App 在跑时加 `--enter`） |
 | 设备在跑 App，要它进升级模式 | `enter-boot`，或直接 `download --enter` |
 | 升级固件 | `download <file> --enter --reboot` |
-| 核对镜像头 / 写入结果 | `read 0x08020400 32` |
+| 核对镜像头 / 写入结果 | `read 0x08020400 32`（App 在跑时加 `--enter`） |
 | 比较不同尺寸的擦写速度（会覆盖 App 区） | `bench --sizes 64,128,512` |
 | 重启设备 | `reboot` |
 | 发指令等应答（AT / 设备命令行） | `term --send "..." --expect "..." --duration N` |
@@ -67,9 +67,22 @@ IapCli [--port COM3] [--baud 460800] [--json] <命令> [参数]
 |---|---|
 | `--port <name>` | 串口名，默认 `COM3` |
 | `--baud <rate>` | 波特率，默认 `460800` |
+| `--enter` | 设备在跑 App 时先切入 Bootloader（`ping` / `info` / `read` / `download` / `bench` 可用） |
 | `--json` | stdout 只输出**一个 JSON 对象**（错误也是 JSON），便于机器解析 |
 | `-h`, `--help` | 显示帮助 |
 | `--version` | 显示版本 |
+
+## 行为说明与常见问题
+
+- **设备在跑 App**：App 会原样回显串口收到的字节，IAP 命令解析到的是主机自己发出的请求帧。
+  此时 CLI 直接报 `设备未处于 Bootloader：收到请求帧回显（App 正在运行）`，不会误报超时或
+  `帧不匹配`；加 `--enter` 或先执行 `enter-boot` 即可。
+- **`read` 的长度上限**：设备 `READ` 单帧只接受 1..32 字节，超限返回 `NAK err=0x01 extra=0x00000020`。
+  CLI / 库已按 32 B 自动分片，`read <addr> <len>` 的 `len` 为 1..4096；超过 4096 属于参数错误（退出码 2）。
+- **`read` 的地址范围**：设备只校验长度、**不校验地址**，直接按给定地址读内存。
+  未编程的 Flash 读回 `0xFF`（如只装了 45 KB 时读 `0x08100000`）；读取未映射地址
+  （外设 / 保留区）可能触发总线错误并令设备无响应，请只读有效内存地址。
+  信息查询给出的 App 区为 `base = 0x08020000`、`max = 0x001E0000`，即 `0x08020000`–`0x081FFFFF`。
 
 ## 退出码
 
@@ -124,7 +137,9 @@ IapCli --port COM3 term --send "AT+RST" --expect "ready" --duration 5 --json
 
 ```bash
 IapCli --port COM3 ping
-IapCli --port COM3 --json ping
+IapCli --port COM3 --json ping --enter        # 设备在跑 App 时自动切入
+IapCli --port COM3 --json info --enter
+IapCli --port COM3 read 0x08020000 64         # 自动分 2 帧（每帧 32 B）
 IapCli --port COM3 download App.hex --enter --reboot
 IapCli --port COM3 bench --sizes 64,512 --json
 IapCli --port COM3 term --send-hex "AA 55 00 00 40 00 00 A1 0C" --duration 1

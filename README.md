@@ -208,15 +208,15 @@ IapCli.exe --port COM3 bench --sizes 64,128,512
 
 | 命令 | 说明 |
 |---|---|
-| `ping` / `info` | 握手、查询设备信息 |
+| `ping` / `info` | 握手、查询设备信息（设备在跑 App 时可加 `--enter`） |
 | `enter-boot` / `reboot` | 切入 Bootloader / 重启 |
 | `download <file> [--reboot] [--enter]` | 下载 `.hex`/`.bin`；`--enter` 先切入 Bootloader |
-| `read <addr> <len>` | 读 Flash，地址为十六进制 |
+| `read <addr> <len> [--enter]` | 读内存/Flash，地址为十六进制；`len` 1..4096，按设备上限 32 B/帧自动分片 |
 | `bench [--sizes a,b,c] [--enter]` | 分尺寸测速（会用合成镜像覆盖 App 区） |
 | `term [选项]` | 普通串口终端：`--send` / `--send-hex` / `--expect` / `--duration`，也支持管道与交互（Ctrl+C 退出） |
 | `ports` | 列出可用串口 |
 
-全局选项 `--port`（默认 COM3）、`--baud`（默认 460800）、`--json`（stdout 只输出一个 JSON 对象，便于机器解析）。退出码 0 成功 / 1 运行时失败 / 2 参数错误 / 3 `--expect` 超时，适合脚本与 AI 调用。各命令、`term` 三种形态（批处理 / 管道 / 交互）与各选项的适用场景见 `dist/使用说明.txt`，参数细节见 [`tools/IapCli/README.md`](tools/IapCli/README.md)。
+全局选项 `--port`（默认 COM3）、`--baud`（默认 460800）、`--enter`、`--json`（stdout 只输出一个 JSON 对象，便于机器解析）。退出码 0 成功 / 1 运行时失败 / 2 参数错误 / 3 `--expect` 超时，适合脚本与 AI 调用。设备运行 App 时串口会回显请求帧，CLI 直接提示「设备未处于 Bootloader」而非误报超时；`READ` 只校验长度不校验地址（未编程区读回 `0xFF`）。各命令、`term` 三种形态（批处理 / 管道 / 交互）与各选项的适用场景见 `dist/使用说明.txt`，参数细节见 [`tools/IapCli/README.md`](tools/IapCli/README.md)。
 
 面向 AI 的一次调用示例（发命令、等关键字、拿结构化结果）：
 

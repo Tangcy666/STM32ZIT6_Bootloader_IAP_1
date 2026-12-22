@@ -262,7 +262,7 @@ internal static class Program
                 if (!TryParseAddr(pos[1], out readAddr))
                     return Fail($"地址格式无效：{pos[1]}（十六进制，如 0x08020400）");
                 if (!int.TryParse(pos[2], out readLen) || readLen <= 0 || readLen > 4096)
-                    return Fail("长度须为 1..4096 的整数");
+                    return Fail("长度须为 1..4096 的整数（设备单帧上限 32 B，CLI 自动分片）");
                 break;
             case "bench":
                 if (!TryBuildBenchSizes(sizes, out benchSizes, out string sizeErr))
@@ -284,6 +284,12 @@ internal static class Program
 
         using (dev)
         {
+            // --enter 对只读类 IAP 命令同样生效：设备在跑 App 时先切入 Bootloader
+            if (enter && cmd is "ping" or "info" or "read")
+            {
+                if (!EnsureBootloader(dev, json)) return 1;
+            }
+
             switch (cmd)
             {
                 case "ping":
@@ -351,7 +357,7 @@ internal static class Program
 
                 case "read":
                 {
-                    byte[] data = dev.Read(readAddr, (ushort)readLen);
+                    byte[] data = dev.Read(readAddr, readLen);
                     string hex = string.Join(" ", data.Select(b => b.ToString("X2")));
                     if (json)
                         JsonOut(new { ok = true, command = "read", result = new { addr = $"0x{readAddr:X8}", length = data.Length, hex } });
@@ -893,14 +899,15 @@ internal static class Program
               IapCli [--port COM3] [--baud 460800] [--json] <命令> [参数]
 
             IAP 命令（设备须在 Bootloader 或配合 --enter）：
-              ping                          握手，打印 Bootloader 版本
-              info                          查询设备信息（基址 / 容量 / 已装长度 / 镜像有效）
+              ping [--enter]                握手，打印 Bootloader 版本
+              info [--enter]                查询设备信息（基址 / 容量 / 已装长度 / 镜像有效）
               enter-boot                    让运行中的 App 切入 Bootloader
               reboot                        重启设备
               download <file> [--reboot] [--enter]
                                             下载 .hex / .bin；--enter 先切入 Bootloader，
                                             --reboot 完成后重启
-              read <addr> <len>             读 Flash，addr 为十六进制（如 0x08020400）
+              read <addr> <len> [--enter]   读内存/Flash，addr 为十六进制（如 0x08020400）；
+                                            len 1..4096，自动按设备上限 32 B/帧分片
               bench [--sizes 64,128,512] [--enter]
                                             分尺寸测速（会用合成镜像覆盖 App 区）
 
@@ -926,7 +933,13 @@ internal static class Program
             全局选项：
               --port <name>   串口名，默认 {DefaultPort}
               --baud <rate>   波特率，默认 {DefaultBaud}
+              --enter         设备在跑 App 时先切入 Bootloader（ping/info/read/download/bench 可用）
               --json          输出单个 JSON 对象到 stdout（错误也是 JSON），便于机器解析
+
+            行为说明：
+              - 设备运行 App 时会原样回显串口数据；此时 IAP 命令报"设备未处于 Bootloader"，
+                不会误报超时或帧不匹配；加 --enter 或先 enter-boot 即可。
+              - READ 只校验长度、不校验地址：未编程 Flash 读回 0xFF；读未映射地址可能令设备无响应。
 
             退出码：0 成功；1 运行时失败；2 参数错误；3 term --expect 超时未匹配
 
