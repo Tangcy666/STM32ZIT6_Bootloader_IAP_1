@@ -51,8 +51,9 @@ BL/                    Bootloader 工程（独立 CubeMX 工程，Target: BL）
   Drivers/             库副本（CubeMX 生成，83 MB，未纳入版本控制）
   BL.ioc
   MDK-ARM/             BL.uvprojx
-tools/                 iap_host.py（协议实现与命令行工具）、iap_bench.py（分尺寸测速）
+tools/                 iap_host.py（Python 命令行）、iap_bench.py（分尺寸测速）
   IapGui/              WPF 图形客户端（.NET 10，框架依赖部署）
+  IapCli/              C# 命令行客户端（与 GUI 共享协议层源码）
 docs/                  设计与实测文档
 ```
 
@@ -129,8 +130,9 @@ python tools/iap_host.py --port COM7 download App/MDK-ARM/Test/Test.hex --reboot
 图形界面提供已发布版本，无需编译：运行 `tools/IapGui/dist/IapGui.exe`。
 
 ```
-tools/IapGui/dist/          已发布版本，共约 437 KB
-├── IapGui.exe              可执行文件（已内嵌应用图标）
+tools/IapGui/dist/          已发布版本，共约 630 KB
+├── IapGui.exe              图形界面（已内嵌应用图标）
+├── IapCli.exe              命令行客户端
 ├── *.dll / *.json          依赖文件
 └── 使用说明.txt
 ```
@@ -192,6 +194,28 @@ dotnet run        # 以调试配置运行
 退出时保存上次的功能页、端口与波特率到 `%LOCALAPPDATA%\IapGui\settings.json`，下次启动恢复这三项。
 
 **不自动连接**：启动后仍需点击「连接」，避免程序一启动就占用串口。配置缺失、损坏或字段非法时回落到默认值（下载功能、自动选择端口、460800），不影响启动。
+
+#### 命令行客户端 `IapCli`
+
+同一 `dist/` 目录内的 `IapCli.exe` 是命令行版本，与图形界面共享协议层源码，行为一致：
+
+```bash
+IapCli.exe --port COM3 ping
+IapCli.exe --port COM3 info
+IapCli.exe --port COM3 download App.hex --enter --reboot
+IapCli.exe --port COM3 bench --sizes 64,128,512
+```
+
+| 命令 | 说明 |
+|---|---|
+| `ping` / `info` | 握手、查询设备信息 |
+| `enter-boot` / `reboot` | 切入 Bootloader / 重启 |
+| `download <file> [--reboot] [--enter]` | 下载 `.hex`/`.bin`；`--enter` 先切入 Bootloader |
+| `read <addr> <len>` | 读 Flash，地址为十六进制 |
+| `bench [--sizes a,b,c] [--enter]` | 分尺寸测速（会用合成镜像覆盖 App 区） |
+| `ports` | 列出可用串口 |
+
+全局选项 `--port`（默认 COM3）、`--baud`（默认 460800）。退出码 0 成功 / 1 运行时失败 / 2 参数错误，适合脚本调用。详见 [`tools/IapCli/README.md`](tools/IapCli/README.md)。
 
 ### 3.6 典型操作场景
 

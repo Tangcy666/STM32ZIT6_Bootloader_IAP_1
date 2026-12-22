@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>IapCli</AssemblyName>
+    <RootNamespace>IapCli</RootNamespace>
+    <Version>1.0.0</Version>
+    <AssemblyTitle>STM32H743 IAP 命令行客户端</AssemblyTitle>
+    <Product>STM32ZIT6 Bootloader IAP</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.IO.Ports" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 直接共享 GUI 的协议层源码：保证两个客户端帧格式、时序、错误处理完全一致，
+         不必维护第二份实现。这些文件不依赖任何 WPF 类型。 -->
+    <Compile Include="..\IapGui\Iap\IapClient.cs" Link="Shared\IapClient.cs" />
+    <Compile Include="..\IapGui\Iap\IapImage.cs" Link="Shared\IapImage.cs" />
+    <Compile Include="..\IapGui\Iap\BenchService.cs" Link="Shared\BenchService.cs" />
+  </ItemGroup>
+
+</Project>

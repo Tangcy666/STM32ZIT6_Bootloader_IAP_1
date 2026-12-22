@@ -8,16 +8,16 @@ STM32H743 IAP 的图形客户端。**依赖框架发布**，需 .NET 10 Desktop 
 
 ```
 dist/
-├── IapGui.exe                 双击运行
-├── IapGui.dll
-├── IapGui.deps.json
-├── IapGui.runtimeconfig.json
+├── IapGui.exe                 图形界面，双击运行
+├── IapGui.dll / *.json
+├── IapCli.exe                 命令行客户端（见 ../IapCli/README.md）
+├── IapCli.dll / *.json
 ├── System.IO.Ports.dll
 └── 使用说明.txt
 ```
 
 **前提**：目标机器装 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)（一次性，约 60 MB）。
-分发时把整个 `dist/` 拷过去即可，共约 437 KB。
+分发时把整个 `dist/` 拷过去即可，共约 630 KB。
 
 ## 从源码构建
 
