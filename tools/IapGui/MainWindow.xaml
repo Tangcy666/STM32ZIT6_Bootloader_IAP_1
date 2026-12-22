@@ -4,7 +4,7 @@
         xmlns:term="clr-namespace:IapGui.Terminal"
         Title="STM32H743 IAP 上位机"
         Icon="app.ico"
-        Width="880" Height="792" MinWidth="760" MinHeight="700"
+        Width="1060" Height="792" MinWidth="760" MinHeight="700"
         Background="{StaticResource Bg}"
         Foreground="{StaticResource Text}"
         FontFamily="{StaticResource UiFont}"
