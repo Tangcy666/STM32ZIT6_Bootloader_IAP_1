@@ -8,8 +8,10 @@
 ## 用法
 
 ```bash
-IapCli [--port COM3] [--baud 460800] <命令> [参数]
+IapCli [--port COM3] [--baud 460800] [--json] <命令> [参数]
 ```
+
+### IAP 命令（设备须在 Bootloader，或配合 `--enter`）
 
 | 命令 | 说明 |
 |---|---|
@@ -20,14 +22,36 @@ IapCli [--port COM3] [--baud 460800] <命令> [参数]
 | `download <file> [--reboot] [--enter]` | 下载 `.hex`/`.bin`；`--enter` 先切入 Bootloader，`--reboot` 完成后重启 |
 | `read <addr> <len>` | 读 Flash，地址为十六进制（如 `0x08020400`） |
 | `bench [--sizes 64,128,512] [--enter]` | 分尺寸测速（会用合成镜像覆盖 App 区） |
-| `ports` | 列出可用串口 |
 
-全局选项：
+### 普通串口终端 `term`
+
+裸串口收发，不解析协议：
+
+| 选项 | 说明 |
+|---|---|
+| `--send <text>` | 发送一行文本（默认追加 CRLF，可重复） |
+| `--send-hex <hex>` | 发送原始字节，如 `"AA 55 00"`（不追加行尾，可重复） |
+| `--expect <text>` | 等到收到包含该文本为止，超时退出码 3 |
+| `--duration <sec>` | 最长等待秒数（默认：有 `--expect` 时 3，否则 1） |
+| `--eol none\|crlf\|lf\|cr` | 行尾（默认：交互 / `--send` 为 crlf，纯管道为 none） |
+| `--enc utf8\|gbk\|ascii` | 编码（默认 utf8） |
+| `--hex` | 接收以十六进制显示 |
+| `--ts` | 接收标注时间戳 |
+| `--noecho` | 交互模式下不本地回显按键（由设备回显） |
+
+三种形态自动选择：
+
+- **批处理**（面向脚本 / AI）：给出 `--send` / `--send-hex` / `--expect` / `--duration` / `--json` 之一，或 stdin 被重定向。发送指定内容，接收直到匹配或超时，输出结果后退出，**不读键盘**。
+- **交互**（TTY，且无上述参数）：按键即发，串口数据实时打印，Ctrl+C 退出。
+- **管道**（stdin 重定向且无 `--send`）：把 stdin 原样字节发出，再接收 `--duration`（默认 1 秒）。
+
+### 全局选项
 
 | 选项 | 说明 |
 |---|---|
 | `--port <name>` | 串口名，默认 `COM3` |
 | `--baud <rate>` | 波特率，默认 `460800` |
+| `--json` | stdout 只输出**一个 JSON 对象**（错误也是 JSON），便于机器解析 |
 | `-h`, `--help` | 显示帮助 |
 | `--version` | 显示版本 |
 
@@ -38,22 +62,63 @@ IapCli [--port COM3] [--baud 460800] <命令> [参数]
 | 0 | 成功 |
 | 1 | 运行时失败（无响应、端口打不开、下载失败…） |
 | 2 | 参数错误 |
+| 3 | `term --expect` 超时未匹配 |
 
 参数校验先于打开串口：命令写错时不会去占用端口。适合在批处理或 CI 里判断退出码。
+
+## 面向 AI / 脚本的用法
+
+`--json` + 非交互 `term` 组合后，一次调用即可"发命令、等结果、拿结构化输出"：
+
+```bash
+# 发送一行并等待关键字，命中立即返回（通常几毫秒）
+IapCli --port COM3 term --send "AT+RST" --expect "ready" --duration 5 --json
+```
+
+```json
+{"ok":true,"command":"term","result":{"sent":8,"received":"AT+RST\r\nready\r\n","received_hex":"41 54 2B 52 53 54 0D 0A 72 65 61 64 79 0D 0A","elapsed_ms":42,"matched":true}}
+```
+
+未匹配时返回 `ok:false` 与 `"matched":false`，退出码 3：
+
+```json
+{"ok":false,"command":"term","result":{"sent":7,"received":"...","received_hex":"...","elapsed_ms":1014,"matched":false},"error":"超时未匹配 expect：NOPE"}
+```
+
+其余命令的 JSON：
+
+```json
+{"ok":true,"command":"ping","result":"BL version 1.0 tag=BL"}
+{"ok":true,"command":"info","result":{"base":"0x08020000","max":1966080,"max_kb":1920,"length":45432,"valid":true}}
+{"ok":true,"command":"read","result":{"addr":"0x08020400","length":16,"hex":"49 4D 41 50 ..."}}
+{"ok":true,"command":"download","result":{"file":"...","bytes":45432,"crc32":"0x47D90233","erase_s":0.96,"transfer_s":1.15,"verify_s":0.19,"total_s":2.3,"kb_per_s":38.7,"rebooted":true}}
+{"ok":true,"command":"bench","result":[{"label":"64 KB","bytes":65536,"sectors":1,"erase_s":0.97,"transfer_s":1.58,"verify_s":0.25,"total_s":2.81,"kb_per_s":40.5}]}
+{"ok":true,"command":"ports","result":["COM3"]}
+{"ok":false,"error":"..."}
+```
+
+要点：
+
+- 数据只走 stdout，提示信息走 stderr（`--json` 时连 stderr 也基本为空）；
+- 无交互等待、无分页、无颜色控制符；
+- `--json` 时下载进度条自动静默；
+- 所有参数显式给出，不读取任何隐藏配置。
 
 ## 示例
 
 ```bash
 IapCli --port COM3 ping
-IapCli --port COM3 info
+IapCli --port COM3 --json ping
 IapCli --port COM3 download App.hex --enter --reboot
-IapCli --port COM3 bench --sizes 64,512
-IapCli ports
+IapCli --port COM3 bench --sizes 64,512 --json
+IapCli --port COM3 term --send-hex "AA 55 00 00 40 00 00 A1 0C" --duration 1
+IapCli --port COM3 term                       # 交互模式，Ctrl+C 退出
+printf 'PING\r\n' | IapCli --port COM3 term --duration 1 --json
 ```
 
 ## 为什么不是"同一个 exe 的命令行模式"
 
-考虑过 WPF `AttachConsole` 方案，但 WinExe 从 cmd 启动时不会阻塞 cmd（脚本无法用 `&&` 串行执行），且输出重定向/管道拿不到。独立控制台 exe 的同步等待、退出码、重定向都正常，更适合脚本调用。
+考虑过 WPF `AttachConsole` 方案，但 WinExe 从 cmd 启动时不会阻塞 cmd（脚本无法用 `&&` 串行执行），且输出重定向 / 管道拿不到。独立控制台 exe 的同步等待、退出码、重定向都正常，更适合脚本与 AI 调用。
 
 ## 构建与发布
 

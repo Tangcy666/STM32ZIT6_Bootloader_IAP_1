@@ -56,16 +56,18 @@ STM32H743 IAP 上位机
 
 命令行客户端 IapCli.exe
 -----------------------
-同一目录下的 IapCli.exe 提供命令行方式，适合脚本调用：
+同一目录下的 IapCli.exe 提供命令行方式，适合脚本与 AI 调用：
 
   IapCli --port COM3 ping
-  IapCli --port COM3 info
+  IapCli --port COM3 --json info
   IapCli --port COM3 download App.hex --enter --reboot
-  IapCli --port COM3 bench --sizes 64,128,512
-  IapCli ports
+  IapCli --port COM3 bench --sizes 64,128,512 --json
+  IapCli --port COM3 term --send "AT" --expect OK --duration 5 --json
+  IapCli --port COM3 term                    (交互收发，Ctrl+C 退出)
 
-命令：ping / info / enter-boot / reboot / download / read / bench / ports
-全局选项：--port（默认 COM3）、--baud（默认 460800）、--help、--version
-退出码：0 成功，1 运行时失败，2 参数错误
+命令：ping / info / enter-boot / reboot / download / read / bench / term / ports
+term 选项：--send / --send-hex / --expect / --duration / --eol / --enc / --hex / --ts
+全局选项：--port（默认 COM3）、--baud（默认 460800）、--json、--help、--version
+退出码：0 成功，1 运行时失败，2 参数错误，3 --expect 超时未匹配
 
 日志区右键可清空或复制全部。

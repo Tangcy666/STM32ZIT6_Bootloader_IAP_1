@@ -17,7 +17,7 @@ dist/
 ```
 
 **前提**：目标机器装 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)（一次性，约 60 MB）。
-分发时把整个 `dist/` 拷过去即可，共约 630 KB。
+分发时把整个 `dist/` 拷过去即可，共约 654 KB。
 
 ## 从源码构建
 

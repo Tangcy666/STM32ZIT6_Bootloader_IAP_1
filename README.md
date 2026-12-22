@@ -130,7 +130,7 @@ python tools/iap_host.py --port COM7 download App/MDK-ARM/Test/Test.hex --reboot
 图形界面提供已发布版本，无需编译：运行 `tools/IapGui/dist/IapGui.exe`。
 
 ```
-tools/IapGui/dist/          已发布版本，共约 630 KB
+tools/IapGui/dist/          已发布版本，共约 654 KB
 ├── IapGui.exe              图形界面（已内嵌应用图标）
 ├── IapCli.exe              命令行客户端
 ├── *.dll / *.json          依赖文件
@@ -213,9 +213,17 @@ IapCli.exe --port COM3 bench --sizes 64,128,512
 | `download <file> [--reboot] [--enter]` | 下载 `.hex`/`.bin`；`--enter` 先切入 Bootloader |
 | `read <addr> <len>` | 读 Flash，地址为十六进制 |
 | `bench [--sizes a,b,c] [--enter]` | 分尺寸测速（会用合成镜像覆盖 App 区） |
+| `term [选项]` | 普通串口终端：`--send` / `--send-hex` / `--expect` / `--duration`，也支持管道与交互（Ctrl+C 退出） |
 | `ports` | 列出可用串口 |
 
-全局选项 `--port`（默认 COM3）、`--baud`（默认 460800）。退出码 0 成功 / 1 运行时失败 / 2 参数错误，适合脚本调用。详见 [`tools/IapCli/README.md`](tools/IapCli/README.md)。
+全局选项 `--port`（默认 COM3）、`--baud`（默认 460800）、`--json`（stdout 只输出一个 JSON 对象，便于机器解析）。退出码 0 成功 / 1 运行时失败 / 2 参数错误 / 3 `--expect` 超时，适合脚本与 AI 调用。详见 [`tools/IapCli/README.md`](tools/IapCli/README.md)。
+
+面向 AI 的一次调用示例（发命令、等关键字、拿结构化结果）：
+
+```bash
+IapCli --port COM3 term --send "AT+RST" --expect "ready" --duration 5 --json
+# {"ok":true,"command":"term","result":{"sent":8,"received":"AT+RST\r\nready","matched":true,"elapsed_ms":42,...}}
+```
 
 ### 3.6 典型操作场景
 
