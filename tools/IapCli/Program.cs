@@ -23,6 +23,8 @@ internal static class Program
 {
     private const string DefaultPort = "COM3";
     private const int DefaultBaud = 460800;
+    /// <summary>常用 USB 转串口最高 12 Mbps；超出范围在参数阶段拒绝，不让 .NET 抛出英文异常。</summary>
+    private const int MaxBaud = 12_000_000;
     private const string Version = "1.0.0";
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -116,8 +118,8 @@ internal static class Program
 
                 case "--baud":
                     if (++i >= args.Length) return Fail("--baud 缺少参数");
-                    if (!int.TryParse(args[i], out baud) || baud <= 0)
-                        return Fail("--baud 必须是正整数");
+                    if (!int.TryParse(args[i], out baud) || baud <= 0 || baud > MaxBaud)
+                        return Fail($"波特率须为 1..{MaxBaud} 的整数（常用 115200 / 460800）");
                     break;
 
                 case "--reboot":
@@ -180,6 +182,8 @@ internal static class Program
                     break;
 
                 default:
+                    if (a.StartsWith('-') && a != "-")
+                        return Fail($"未知选项：{a}（用 --help 查看用法）");
                     pos.Add(a);
                     break;
             }
@@ -245,6 +249,7 @@ internal static class Program
         List<(int Size, string Label)>? benchSizes = null;
         uint readAddr = 0;
         int readLen = 0;
+        byte[]? downloadImg = null;
         switch (cmd)
         {
             case "ping":
@@ -254,9 +259,29 @@ internal static class Program
                 if (pos.Count > 1) return Fail($"{cmd} 不接受额外参数");
                 break;
             case "download":
+            {
                 if (pos.Count < 2) return Fail("用法：IapCli download <file.hex|file.bin> [--reboot] [--enter]");
-                if (!File.Exists(pos[1])) return Fail($"文件不存在：{pos[1]}");
+                if (pos.Count > 2) return Fail("download 只接受一个固件文件参数");
+                string file = pos[1];
+                if (!File.Exists(file)) return Fail($"文件不存在：{file}");
+                if (!IapImage.IsSupported(file))
+                {
+                    string ext = Path.GetExtension(file);
+                    return Fail($"不支持的文件类型 {(ext.Length == 0 ? "（无扩展名）" : ext)}" +
+                                "（仅支持 .hex / .bin；若确为原始二进制，请把扩展名改为 .bin）");
+                }
+                try
+                {
+                    downloadImg = IapImage.Load(file);
+                }
+                catch (IapException ex)
+                {
+                    return Fail($"固件加载失败：{ex.Message}");
+                }
+                if (downloadImg.Length > IapProtocol.AppMaxSize)
+                    return Fail($"镜像 {downloadImg.Length} B 超过上限 {IapProtocol.AppMaxSize} B");
                 break;
+            }
             case "read":
                 if (pos.Count < 3) return Fail("用法：IapCli read <addr> <len>");
                 if (!TryParseAddr(pos[1], out readAddr))
@@ -367,7 +392,7 @@ internal static class Program
                 }
 
                 case "download":
-                    return Download(dev, pos[1], reboot, enter, json);
+                    return Download(dev, pos[1], downloadImg!, reboot, enter, json);
 
                 case "bench":
                     return Bench(dev, benchSizes!, enter, json);
@@ -690,13 +715,10 @@ internal static class Program
 
     // ---------------------------------------------------------------- 命令实现
 
-    private static int Download(IapClient dev, string file, bool reboot, bool enter, bool json)
+    private static int Download(IapClient dev, string file, byte[] img, bool reboot, bool enter, bool json)
     {
+        // 固件已在打开串口前完成解析与校验：坏文件不会切入 Bootloader，也不会占用串口
         if (enter && !EnsureBootloader(dev, json)) return 1;
-
-        byte[] img = IapImage.Load(file);
-        if (img.Length > IapProtocol.AppMaxSize)
-            return ErrorOut($"镜像 {img.Length} B 超过上限 {IapProtocol.AppMaxSize} B", json, 2);
 
         uint crc = IapImage.CrcWithBlankHeader(img);
         int sectors = IapImage.SectorCount(img.Length);
@@ -932,16 +954,19 @@ internal static class Program
 
             全局选项：
               --port <name>   串口名，默认 {DefaultPort}
-              --baud <rate>   波特率，默认 {DefaultBaud}
+              --baud <rate>   波特率，默认 {DefaultBaud}（1..{MaxBaud}）
               --enter         设备在跑 App 时先切入 Bootloader（ping/info/read/download/bench 可用）
               --json          输出单个 JSON 对象到 stdout（错误也是 JSON），便于机器解析
 
             行为说明：
               - 设备运行 App 时会原样回显串口数据；此时 IAP 命令报"设备未处于 Bootloader"，
                 不会误报超时或帧不匹配；加 --enter 或先 enter-boot 即可。
+              - download 仅支持 .hex（含 .ihx/.ihex）与 .bin；其他扩展名按参数错误拒绝，
+                不再默认按 raw bin 烧写。固件在打开串口前完成解析，坏文件不会切入 Bootloader。
               - READ 只校验长度、不校验地址：未编程 Flash 读回 0xFF；读未映射地址可能令设备无响应。
 
-            退出码：0 成功；1 运行时失败；2 参数错误；3 term --expect 超时未匹配
+            退出码：0 成功；1 运行时失败；2 参数错误（含未知选项、不支持的文件类型、固件解析失败）；
+                    3 term --expect 超时未匹配
 
             示例：
               IapCli --port COM3 ping

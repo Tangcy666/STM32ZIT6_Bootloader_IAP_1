@@ -75,10 +75,7 @@ public partial class MainWindow : Window
         // 支持把 .hex/.bin 拖到 exe 图标上，或作为命令行参数传入
         foreach (string arg in Environment.GetCommandLineArgs().Skip(1))
         {
-            if (!File.Exists(arg)) continue;
-            string ext = Path.GetExtension(arg);
-            if (ext.Equals(".hex", StringComparison.OrdinalIgnoreCase) ||
-                ext.Equals(".bin", StringComparison.OrdinalIgnoreCase))
+            if (File.Exists(arg) && IapImage.IsSupported(arg))
             {
                 LoadImage(arg);
                 break;
@@ -680,7 +677,7 @@ public partial class MainWindow : Window
         var dlg = new OpenFileDialog
         {
             Title = "选择固件镜像",
-            Filter = "固件镜像 (*.hex;*.bin)|*.hex;*.bin|HEX (*.hex)|*.hex|BIN (*.bin)|*.bin|所有文件 (*.*)|*.*",
+            Filter = "固件镜像 (*.hex;*.bin)|*.hex;*.bin|HEX (*.hex;*.ihx;*.ihex)|*.hex;*.ihx;*.ihex|BIN (*.bin)|*.bin|所有文件 (*.*)|*.*",
         };
         if (dlg.ShowDialog(this) == true)
             LoadImage(dlg.FileName);

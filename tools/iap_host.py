@@ -11,6 +11,7 @@
   python iap_host.py --port COM3 read <addr_hex> <len>
 """
 import argparse
+import os
 import struct
 import sys
 import time
@@ -190,38 +191,44 @@ class BL:
 
 
 def load_image(path: str) -> bytes:
-    """读取 .hex 或 .bin，返回从 APP_BASE 开始的镜像（空洞填 0xFF）"""
-    if path.lower().endswith(".hex"):
-        mem = {}
-        base = 0
-        with open(path, "r", encoding="ascii") as f:
-            for line in f:
-                line = line.strip()
-                if not line.startswith(":"):
-                    continue
-                rec = bytes.fromhex(line[1:])
-                n, addr, typ = rec[0], (rec[1] << 8) | rec[2], rec[3]
-                payload = rec[4:4 + n]
-                if typ == 0x00:
-                    for i, b in enumerate(payload):
-                        mem[base + addr + i] = b
-                elif typ == 0x02:
-                    base = ((payload[0] << 8) | payload[1]) << 4
-                elif typ == 0x04:
-                    base = ((payload[0] << 8) | payload[1]) << 16
-        if not mem:
-            raise SystemExit("hex 中没有数据记录")
-        lo = min(mem)
-        hi = max(mem)
-        if lo != APP_BASE:
-            raise SystemExit(f"镜像起始 0x{lo:08X} 不是 APP_BASE 0x{APP_BASE:08X}，请检查链接地址")
-        img = bytearray([0xFF]) * (hi - lo + 1)
-        for a, b in mem.items():
-            img[a - lo] = b
-        return bytes(img)
+    """读取 .hex（含 .ihx/.ihex）或 .bin，返回从 APP_BASE 开始的镜像（空洞填 0xFF）。
+    其他扩展名一律拒绝，不再默认按 raw bin 处理。"""
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".bin":
+        with open(path, "rb") as f:
+            return f.read()
+    if ext not in (".hex", ".ihx", ".ihex"):
+        raise SystemExit(
+            f"不支持的文件类型 {ext or '（无扩展名）'}（仅支持 .hex / .bin；"
+            "若确为原始二进制，请把扩展名改为 .bin）")
 
-    with open(path, "rb") as f:
-        return f.read()
+    mem = {}
+    base = 0
+    with open(path, "r", encoding="ascii") as f:
+        for line in f:
+            line = line.strip()
+            if not line.startswith(":"):
+                continue
+            rec = bytes.fromhex(line[1:])
+            n, addr, typ = rec[0], (rec[1] << 8) | rec[2], rec[3]
+            payload = rec[4:4 + n]
+            if typ == 0x00:
+                for i, b in enumerate(payload):
+                    mem[base + addr + i] = b
+            elif typ == 0x02:
+                base = ((payload[0] << 8) | payload[1]) << 4
+            elif typ == 0x04:
+                base = ((payload[0] << 8) | payload[1]) << 16
+    if not mem:
+        raise SystemExit("hex 中没有数据记录")
+    lo = min(mem)
+    hi = max(mem)
+    if lo != APP_BASE:
+        raise SystemExit(f"镜像起始 0x{lo:08X} 不是 APP_BASE 0x{APP_BASE:08X}，请检查链接地址")
+    img = bytearray([0xFF]) * (hi - lo + 1)
+    for a, b in mem.items():
+        img[a - lo] = b
+    return bytes(img)
 
 
 def crc_with_blank_header(img: bytes) -> int:

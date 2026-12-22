@@ -69,12 +69,19 @@ STM32H743 IAP 上位机
 
 命令：ping / info / enter-boot / reboot / download / read / bench / term / ports
 term 选项：--send / --send-hex / --expect / --duration / --eol / --enc / --hex / --ts / --noecho
-全局选项：--port（默认 COM3）、--baud（默认 460800）、--enter、--json、--help、--version
+全局选项：--port（默认 COM3）、--baud（默认 460800，范围 1..12000000）、--enter、--json、--help、--version
 退出码：0 成功，1 运行时失败，2 参数错误，3 --expect 超时未匹配
 
 注意：
   - 设备运行 App 时会原样回显串口数据。此时 IapCli 会明确报「设备未处于 Bootloader：
     收到请求帧回显（App 正在运行）」，加 --enter 或先执行 enter-boot 即可。
+  - download 只接受 .hex（含 .ihx / .ihex，按 Intel HEX 解析）与 .bin（按原始二进制）；
+    其他扩展名（.txt / .md 等）直接按参数错误拒绝，不再默认按 raw bin 烧写。
+    若文件确为原始二进制，请把扩展名改为 .bin。
+  - download 在打开串口前完成文件类型、HEX 解析与大小校验：坏文件会报
+    「固件加载失败：…」（退出码 2），不会先切进 Bootloader，也不会占用串口。
+  - 未知选项（如 --bogus）报「未知选项：--bogus」，退出码 2，与「未知命令」区分。
+  - 波特率越界在参数阶段用中文报错（退出码 2），不透出 .NET 英文异常。
   - read 的 len 为 1..4096，内部按设备上限 32 B/帧自动分片。
   - READ 只校验长度、不校验地址：未编程 Flash 读回 FF，读未映射地址可能令设备无响应。
 
@@ -87,7 +94,9 @@ term 选项：--send / --send-hex / --expect / --duration / --eol / --enc / --he
               设备在跑 App 时加 --enter 自动切入
   enter-boot  设备在跑 App，需要它进入升级模式（之后可 info / download）
   reboot      重启设备；也可在 download 时加 --reboot 自动完成
-  download    升级固件。设备在 App 时加 --enter 自动切入；加 --reboot 完成后重启
+  download    升级固件。只接受 .hex / .bin 文件；先校验文件再动设备，
+              坏文件不会切进 Bootloader。设备在 App 时加 --enter 自动切入；
+              加 --reboot 完成后重启
   read        读内存/Flash：核对 0x08020400 的镜像头、检查写入是否正确
               len 取 1..4096，自动按 32 B/帧分片；设备不校验地址，未编程区读回 FF
               设备在跑 App 时加 --enter 自动切入
@@ -132,7 +141,8 @@ AI 或脚本调用时统一加 --json：stdout 只输出一个 JSON 对象，不
 
 输出约定：
   - 成功：{"ok":true,"command":"...","result":...}
-  - 失败：{"ok":false,"error":"..."}，退出码 1（运行时）或 2（参数错误）
+  - 失败：{"ok":false,"error":"..."}，退出码 1（运行时）或 2（参数错误，含未知选项、
+    不支持的文件类型、固件解析失败、波特率越界）
   - term --expect 超时：{"ok":false,...,"matched":false}，退出码 3
   - term 的结果同时提供 received（文本）与 received_hex（十六进制）
   - --json 时下载进度自动静默，stdout 不会混入其它内容；提示信息走 stderr

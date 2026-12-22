@@ -210,7 +210,7 @@ IapCli.exe --port COM3 bench --sizes 64,128,512
 |---|---|
 | `ping` / `info` | 握手、查询设备信息（设备在跑 App 时可加 `--enter`） |
 | `enter-boot` / `reboot` | 切入 Bootloader / 重启 |
-| `download <file> [--reboot] [--enter]` | 下载 `.hex`/`.bin`；`--enter` 先切入 Bootloader |
+| `download <file> [--reboot] [--enter]` | 下载固件；仅接受 `.hex` / `.bin`（其他扩展名拒绝），解析校验通过后才切入 Bootloader |
 | `read <addr> <len> [--enter]` | 读内存/Flash，地址为十六进制；`len` 1..4096，按设备上限 32 B/帧自动分片 |
 | `bench [--sizes a,b,c] [--enter]` | 分尺寸测速（会用合成镜像覆盖 App 区） |
 | `term [选项]` | 普通串口终端：`--send` / `--send-hex` / `--expect` / `--duration`，也支持管道与交互（Ctrl+C 退出） |

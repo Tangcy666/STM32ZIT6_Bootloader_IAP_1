@@ -8,12 +8,37 @@ namespace IapGui.Iap;
 /// </summary>
 public static class IapImage
 {
-    /// <summary>读取 .hex 或 .bin，返回从 AppBase 起的镜像（空洞填 0xFF）。</summary>
+    /// <summary>
+    /// 扩展名是否为支持的镜像类型：.hex / .ihx / .ihex（Intel HEX）与 .bin（原始二进制），
+    /// 不区分大小写。其它扩展名一律拒绝，避免把 .txt / .md 等误当 raw 二进制烧进设备。
+    /// </summary>
+    public static bool IsSupported(string path)
+    {
+        string ext = Path.GetExtension(path);
+        return ext.Equals(".hex", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".ihx", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".ihex", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".bin", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 加载镜像：.hex / .ihx / .ihex 按 Intel HEX 解析，.bin 按原始二进制读取；
+    /// 返回从 AppBase 起的镜像（空洞填 0xFF）。未知扩展名抛 IapException，不再默认按 bin 处理。
+    /// </summary>
     public static byte[] Load(string path)
     {
-        return path.EndsWith(".hex", StringComparison.OrdinalIgnoreCase)
-            ? LoadHex(path)
-            : File.ReadAllBytes(path);
+        string ext = Path.GetExtension(path);
+        if (ext.Equals(".hex", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".ihx", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".ihex", StringComparison.OrdinalIgnoreCase))
+            return LoadHex(path);
+
+        if (ext.Equals(".bin", StringComparison.OrdinalIgnoreCase))
+            return File.ReadAllBytes(path);
+
+        string shown = ext.Length == 0 ? "（无扩展名）" : ext;
+        throw new IapException(
+            $"不支持的文件类型 {shown}（仅支持 .hex / .bin；若确为原始二进制，请把扩展名改为 .bin）");
     }
 
     private static byte[] LoadHex(string path)
