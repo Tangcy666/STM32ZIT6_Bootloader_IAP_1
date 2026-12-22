@@ -91,6 +91,30 @@ public sealed class DeviceInfo
 }
 
 /// <summary>
+/// PING 应答：版本号 + 2 字节标签。
+/// BL 回 "BL"；App 端口模块回 "AP"（见 App/myCode/Software/iap_app_port.c）。
+/// </summary>
+public sealed class PingInfo
+{
+    public int Version { get; init; }
+    public string Tag { get; init; } = "";
+
+    public bool IsBootloader => Tag == "BL";
+    public bool IsApp => Tag == "AP";
+
+    public override string ToString()
+    {
+        string kind = Tag switch
+        {
+            "BL" => "BL",
+            "AP" => "App",
+            _ => "Device",
+        };
+        return $"{kind} version {Version >> 8}.{Version & 0xFF} tag={Tag}";
+    }
+}
+
+/// <summary>
 /// 串口 IAP 客户端。串口读写全部异步，绝不在 UI 线程阻塞。
 ///
 /// 端口所有权有两种模式：
@@ -100,6 +124,7 @@ public sealed class DeviceInfo
 /// </summary>
 public sealed class IapClient : IDisposable
 {
+    private const int EchoGraceMs = 250;
     private readonly SerialPort _port;
     private readonly bool _ownsPort;
     private ushort _seq = 1;
@@ -192,6 +217,10 @@ public sealed class IapClient : IDisposable
         {
             ct.ThrowIfCancellationRequested();
 
+            // 先看内部缓冲：同一批到达的数据里可能已有多帧
+            // （App 会先回显请求帧再发应答），不依赖串口里还有新字节
+            if (TryExtract(out var buffered)) return buffered;
+
             // 关键：先读"当前已到达"的字节。若用 Read(buf, 0, N) 等满 N 字节，
             // 每帧都要白等一个 ReadTimeout（Python 版实测差 3 倍）。
             int avail = _port.BytesToRead;
@@ -264,20 +293,41 @@ public sealed class IapClient : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             ushort seq = SendFrame(cmd, payload);
-            var got = ReadFrame(timeoutMs, ct);
 
-            if (got is null) { lastErr = "无响应"; continue; }
-            var (rseq, rcmd, rpl) = got.Value;
-
-            // App 运行时会原样回显串口收到的字节：解析出来就是主机刚发出的请求帧
-            // （seq 相同、cmd 没有应答位、负载相同）。这不是链路错误，重试也不会变成
-            // Bootloader，直接抛出可操作的提示，避免误报"帧不匹配"。
-            if (rseq == seq && rcmd == cmd && rpl.AsSpan().SequenceEqual(payload))
+            // App 运行时会原样回显串口收到的字节，所以可能先解析到主机自己的请求帧
+            // （seq 相同、cmd 无应答位、负载相同）。若 App 同时实现了协议应答（PING/REBOOT），
+            // 真实应答紧跟回显到达：跳过回显继续读。只有宽限期内仍无真实应答，
+            // 才判定为"仅在回显的 App"，给出可操作提示而不是误报帧不匹配。
+            bool sawEcho = false;
+            (ushort Seq, byte Cmd, byte[] Payload)? got = null;
+            while (true)
             {
-                throw new IapException(
-                    "设备未处于 Bootloader：收到请求帧回显（App 正在运行）。" +
-                    "请先执行 enter-boot，或对 ping/info/read/download/bench 加 --enter");
+                var frame = ReadFrame(sawEcho ? EchoGraceMs : timeoutMs, ct);
+                if (frame is null) break;
+
+                var (fseq, fcmd, fpl) = frame.Value;
+                if (fseq == seq && fcmd == cmd && fpl.AsSpan().SequenceEqual(payload))
+                {
+                    sawEcho = true;
+                    continue;
+                }
+                got = frame;
+                break;
             }
+
+            if (got is null)
+            {
+                if (sawEcho)
+                {
+                    throw new IapException(
+                        "设备未处于 Bootloader：收到请求帧回显（App 正在运行）。" +
+                        "请先执行 enter-boot，或对命令加 --enter");
+                }
+                lastErr = "无响应";
+                continue;
+            }
+
+            var (rseq, rcmd, rpl) = got.Value;
 
             if (rseq != seq || rcmd != (byte)(cmd | IapProtocol.RspFlag))
             {
@@ -286,10 +336,10 @@ public sealed class IapClient : IDisposable
                 continue;
             }
 
-            // NAK：长度 5 且首字节 0x01。
-            // PING/INFO 的正常应答可能以 0x01 开头；READ 的成功应答就是原始数据，
-            // 也可能恰好是 5 字节且以 0x01 开头，故 READ 在 ReadOnce 中按长度判定。
-            if (rpl.Length == 5 && rpl[0] == 0x01 && cmd != IapProtocol.CmdPing
+            // NAK：长度 5（err + extra(4)）。PING/INFO 的正常应答长度固定（4/16）；
+            // READ 的成功应答是原始数据，可能恰好 5 B，故由 ReadOnce 按长度判定。
+            // 其余命令的正常应答不会是 5 B，因此不依赖 err 字节即可识别所有错误码。
+            if (rpl.Length == 5 && cmd != IapProtocol.CmdPing
                 && cmd != IapProtocol.CmdInfo && cmd != IapProtocol.CmdRead)
             {
                 throw NackException(cmd, rpl);
@@ -326,17 +376,32 @@ public sealed class IapClient : IDisposable
 
     // ---------------------------------------------------------------- 命令
 
-    public string Ping()
+    public PingInfo PingInfo()
     {
         byte[] pl = Request(IapProtocol.CmdPing);
-        int ver = (pl[0] << 8) | pl[1];
-        string tag = System.Text.Encoding.ASCII.GetString(pl, 2, 2);
-        return $"BL version {ver >> 8}.{ver & 0xFF} tag={tag}";
+        if (pl.Length != 4)
+        {
+            if (pl.Length == 5) throw NackException(IapProtocol.CmdPing, pl);
+            throw new IapException($"PING 应答长度异常：期望 4 B，收到 {pl.Length} B");
+        }
+        return new PingInfo
+        {
+            Version = (pl[0] << 8) | pl[1],
+            Tag = System.Text.Encoding.ASCII.GetString(pl, 2, 2),
+        };
     }
+
+    /// <summary>PING 并格式化为可读字符串：BL 返回 "BL version .. tag=BL"，App 返回 "App version .. tag=AP"。</summary>
+    public string Ping() => PingInfo().ToString();
 
     public DeviceInfo Info()
     {
         byte[] pl = Request(IapProtocol.CmdInfo);
+        if (pl.Length != 16)
+        {
+            if (pl.Length == 5) throw NackException(IapProtocol.CmdInfo, pl);
+            throw new IapException($"INFO 应答长度异常：期望 16 B，收到 {pl.Length} B");
+        }
         return new DeviceInfo
         {
             Base = BitConverter.ToUInt32(pl, 0),
@@ -403,20 +468,23 @@ public sealed class IapClient : IDisposable
         if (rpl.Length != len)
         {
             // 正常 1..32 的请求不会收到 NAK；走到这里说明设备返回了异常应答
-            if (rpl.Length == 5 && rpl[0] == 0x01) throw NackException(IapProtocol.CmdRead, rpl);
+            if (rpl.Length == 5) throw NackException(IapProtocol.CmdRead, rpl);
             throw new IapException($"读应答长度不符：请求 {len} B，收到 {rpl.Length} B");
         }
         return rpl;
     }
 
-    /// <summary>重启命令无应答，发完即返回。</summary>
+    /// <summary>
+    /// 重启：发命令后等待 BL 启动窗口（800 ms）结束，使设备复位后自动回到 App（若镜像有效）。
+    /// 否则紧跟着的下一条命令可能落进 Bootloader 启动窗口而把设备留在升级模式。
+    /// </summary>
     public void Reboot()
     {
         SendFrame(IapProtocol.CmdReboot, ReadOnlySpan<byte>.Empty);
-        Thread.Sleep(200);
+        Thread.Sleep(1000);
     }
 
-    /// <summary>请求 App 切到 Bootloader（无应答），随后轮询 PING 确认。</summary>
+    /// <summary>请求 App 切到 Bootloader（无应答），随后轮询 PING 确认标签为 BL。</summary>
     public bool EnterBoot(Action<string>? log = null, CancellationToken ct = default)
     {
         SendFrame(IapProtocol.CmdEnterBoot, ReadOnlySpan<byte>.Empty);
@@ -426,8 +494,14 @@ public sealed class IapClient : IDisposable
             ct.ThrowIfCancellationRequested();
             try
             {
-                string ver = Ping();
-                log?.Invoke($"已进入 Bootloader: {ver}");
+                PingInfo p = PingInfo();
+                if (!p.IsBootloader)
+                {
+                    // 仍由 App 应答（tag=AP）：复位尚未完成，继续等
+                    Thread.Sleep(250);
+                    continue;
+                }
+                log?.Invoke($"已进入 Bootloader: {p}");
                 return true;
             }
             catch (IapException)

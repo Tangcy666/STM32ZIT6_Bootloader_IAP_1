@@ -850,17 +850,17 @@ internal static class Program
         return true;
     }
 
-    /// <summary>确认设备在 Bootloader；不在则发 CMD 0x40 切入。</summary>
+    /// <summary>确认设备在 Bootloader；若在 App（PING 回 tag=AP）或未响应，发 CMD 0x40 切入。</summary>
     private static bool EnsureBootloader(IapClient dev, bool json = false)
     {
         try
         {
-            dev.Ping();
-            return true;
+            if (dev.PingInfo().IsBootloader) return true;
+            // App 直接应答了 PING（tag=AP）：需要切入 Bootloader
         }
         catch (IapException)
         {
-            // 不在 BL，继续尝试切入
+            // 无响应或仅回显，继续尝试切入
         }
 
         if (!json) Console.WriteLine("设备不在 Bootloader，正在切入…");
@@ -921,10 +921,11 @@ internal static class Program
               IapCli [--port COM3] [--baud 460800] [--json] <命令> [参数]
 
             IAP 命令（设备须在 Bootloader 或配合 --enter）：
-              ping [--enter]                握手，打印 Bootloader 版本
+              ping [--enter]                握手：BL 回 "BL version .. tag=BL"，
+                                            App 回 "App version .. tag=AP"（App 直接响应）
               info [--enter]                查询设备信息（基址 / 容量 / 已装长度 / 镜像有效）
               enter-boot                    让运行中的 App 切入 Bootloader
-              reboot                        重启设备
+              reboot                        重启设备（等待约 1 s 回到 App，若镜像有效）
               download <file> [--reboot] [--enter]
                                             下载 .hex / .bin；--enter 先切入 Bootloader，
                                             --reboot 完成后重启
@@ -959,8 +960,10 @@ internal static class Program
               --json          输出单个 JSON 对象到 stdout（错误也是 JSON），便于机器解析
 
             行为说明：
-              - 设备运行 App 时会原样回显串口数据；此时 IAP 命令报"设备未处于 Bootloader"，
-                不会误报超时或帧不匹配；加 --enter 或先 enter-boot 即可。
+              - 设备在跑 App 时：PING / REBOOT / ENTER_BOOT 由 App 直接响应，因此 ping 返回
+                "App version 1.0 tag=AP"，reboot 直接重启回 App；info/read/download/bench 仍需
+                Bootloader（App 仅回显请求帧，CLI 会提示未处于 Bootloader），加 --enter 自动切入。
+              - --enter 对 ping/info/read/download/bench 生效：App 应答 tag=AP 时会先切入 Bootloader。
               - download 仅支持 .hex（含 .ihx/.ihex）与 .bin；其他扩展名按参数错误拒绝，
                 不再默认按 raw bin 烧写。固件在打开串口前完成解析，坏文件不会切入 Bootloader。
               - READ 只校验长度、不校验地址：未编程 Flash 读回 0xFF；读未映射地址可能令设备无响应。
@@ -971,6 +974,7 @@ internal static class Program
             示例：
               IapCli --port COM3 ping
               IapCli --port COM3 --json ping
+              IapCli --port COM3 reboot
               IapCli --port COM3 download App.hex --enter --reboot
               IapCli --port COM3 bench --sizes 64,512 --json
               IapCli --port COM3 term --send "AT+RST" --expect OK --duration 5 --json

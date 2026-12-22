@@ -15,10 +15,10 @@ IapCli [--port COM3] [--baud 460800] [--json] <命令> [参数]
 
 | 命令 | 说明 |
 |---|---|
-| `ping [--enter]` | 握手，打印 Bootloader 版本 |
-| `info [--enter]` | 查询基址 / 容量 / 已装长度 / 镜像有效 |
+| `ping [--enter]` | 握手：Bootloader 回 `BL version 1.0 tag=BL`，App 回 `App version 1.0 tag=AP`（App 直接应答） |
+| `info [--enter]` | 查询基址 / 容量 / 已装长度 / 镜像有效（需在 Bootloader） |
 | `enter-boot` | 让运行中的 App 切入 Bootloader |
-| `reboot` | 重启设备 |
+| `reboot` | 重启设备；BL 与 App 均直接响应，主机等待约 1 s 越过启动窗口后设备回到 App |
 | `download <file> [--reboot] [--enter]` | 下载固件：`.hex`（含 `.ihx`/`.ihex`）按 Intel HEX 解析，`.bin` 按原始二进制；其他扩展名直接拒绝。`--enter` 先切入 Bootloader，`--reboot` 完成后重启 |
 | `read <addr> <len> [--enter]` | 读内存/Flash，地址为十六进制（如 `0x08020400`）；`len` 1..4096，自动按设备上限 32 B/帧分片 |
 | `bench [--sizes 64,128,512] [--enter]` | 分尺寸测速（会用合成镜像覆盖 App 区） |
@@ -28,7 +28,7 @@ IapCli [--port COM3] [--baud 460800] [--json] <命令> [参数]
 | 想做的事 | 用哪个 |
 |---|---|
 | 看电脑上有哪些串口 | `ports` |
-| 确认设备在线 / 看 Bootloader 版本 | `ping`（App 在跑时加 `--enter`） |
+| 确认设备在线 / 判断当前在 Bootloader 还是 App | `ping`（看 `tag=BL` 还是 `tag=AP`）；需要进入升级模式时加 `--enter` |
 | 看当前镜像大小与是否有效 | `info`（App 在跑时加 `--enter`） |
 | 设备在跑 App，要它进升级模式 | `enter-boot`，或直接 `download --enter` |
 | 升级固件 | `download <file> --enter --reboot` |
@@ -83,9 +83,12 @@ IapCli [--port COM3] [--baud 460800] [--json] <命令> [参数]
 - **未知选项**：`--bogus` 这类不认识的选项报 `未知选项：--bogus`（退出码 2），与 `未知命令：foo` 区分。
 - **波特率**：`--baud` 须为 `1..12000000` 的整数；越界在参数阶段用中文报错（退出码 2），
   不会透出 .NET 的英文异常。
-- **设备在跑 App**：App 会原样回显串口收到的字节，IAP 命令解析到的是主机自己发出的请求帧。
-  此时 CLI 直接报 `设备未处于 Bootloader：收到请求帧回显（App 正在运行）`，不会误报超时或
-  `帧不匹配`；加 `--enter` 或先执行 `enter-boot` 即可。
+- **设备在跑 App**：新版 App 的串口端口模块会直接响应 `PING`（返回 `App version 1.0 tag=AP`）与
+  `REBOOT`，因此 `ping` 成功并显示 `App`、`reboot` 直接重启回 App；`info/read/download/bench`
+  仍需 Bootloader，App 会先回显串口收到的请求帧再静默忽略这些命令，此时 CLI 报
+  `设备未处于 Bootloader：收到请求帧回显（App 正在运行）`，加 `--enter` 或先 `enter-boot` 即可。
+  主机请求时会跳过回显帧并在 250 ms 宽限内等待真实应答，因此「回显 + 应答」连续到达也能正确解析。
+  （若 App 未实现 `PING` 应答，`ping` 同样落到该提示，不会误报帧不匹配。）
 - **`read` 的长度上限**：设备 `READ` 单帧只接受 1..32 字节，超限返回 `NAK err=0x01 extra=0x00000020`。
   CLI / 库已按 32 B 自动分片，`read <addr> <len>` 的 `len` 为 1..4096；超过 4096 属于参数错误（退出码 2）。
 - **`read` 的地址范围**：设备只校验长度、**不校验地址**，直接按给定地址读内存。
@@ -123,7 +126,7 @@ IapCli --port COM3 term --send "AT+RST" --expect "ready" --duration 5 --json
 {"ok":false,"command":"term","result":{"sent":7,"received":"...","received_hex":"...","elapsed_ms":1014,"matched":false},"error":"超时未匹配 expect：NOPE"}
 ```
 
-其余命令的 JSON：
+其余命令的 JSON（设备运行 App 时 `ping` 的 `result` 为 `"App version 1.0 tag=AP"`）：
 
 ```json
 {"ok":true,"command":"ping","result":"BL version 1.0 tag=BL"}

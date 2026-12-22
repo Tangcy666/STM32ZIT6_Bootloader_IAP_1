@@ -48,19 +48,22 @@ AA 55 | SEQ(2,LE) | CMD(1) | LEN(2,LE) | PAYLOAD(LEN) | CRC16(2,LE)
 
 | 命令 | 值 | 说明 |
 |---|---|---|
-| `PING` | `0x01` | 返回版本与 tag |
+| `PING` | `0x01` | 返回版本与 tag：Bootloader 回 `"BL"`，App 端口模块回 `"AP"`（均 4 字节负载） |
 | `INFO` | `0x02` | 返回 `base / max / length / valid` |
 | `BEGIN` | `0x10` | 参数 `total(4) + crc32(4)`，返回擦除扇区数 |
 | `DATA` | `0x11` | 参数 `offset(4) + 数据`，返回已确认偏移 |
 | `END` | `0x12` | 参数 `crc32(4)`，校验整包并写镜像头 |
 | `ABORT` | `0x13` | 中止 |
 | `READ` | `0x20` | 参数 `addr(4) + len(2)`，`len` 1..32（单帧上限）；只校验长度、不校验地址，返回该地址原始内存 |
-| `REBOOT` | `0x30` | 无应答 |
-| `ENTER_BOOT` | `0x40` | 无应答，App 侧处理 |
+| `REBOOT` | `0x30` | 回 ACK 后软复位；Bootloader（复位后经启动窗口回到 App）与 App（直接复位回 App）均支持 |
+| `ENTER_BOOT` | `0x40` | 无应答；App 侧写请求标志后软复位，Bootloader 据此驻留升级模式 |
 
-> App 运行时会原样回显串口数据；主机解析到的"请求帧回显"（`seq` 相同、`CMD` 无应答位、负载相同）
-> 说明设备不在 Bootloader，上位机据此直接给出「设备未处于 Bootloader」提示，不当作帧错误重试。
+> App 运行时会先原样回显串口数据，再执行 `AppBootCmd_Feed()` 的命令处理：
+> 因此主机可能先解析到自己的请求帧（`seq` 相同、`CMD` 无应答位、负载相同）。
+> 上位机跳过回显并给 250 ms 宽限继续读：App 实现了应答的命令（PING / REBOOT）会收到真实应答；
+> 其余命令（INFO / BEGIN / DATA / END / READ）App 静默忽略，仅剩回显时才报「设备未处于 Bootloader」。
 > `READ` 的应答是原始内存字节，长度恰为 5 且首字节为 `0x01` 时与 NAK 同形，客户端按请求长度区分。
+> `REBOOT` 后 BL 有 800 ms 启动窗口，主机发送后等待约 1 s 再发下一条命令，确保设备已回到 App。
 
 ### 分块参数
 
@@ -118,13 +121,17 @@ REBOOT
 2. 在串口收包路径调用一次 `AppBootCmd_Feed(rx_buf, rx_len);`
 3. Keil `Options for Target → Target`：IROM1 Start `0x08020000`，Size `0x1E0000`。
 
-模块内部三部分各自解决一个问题：
+模块内部四部分各自解决一个问题：
 
 | 部分 | 职责 | 实现 |
 |---|---|---|
 | 镜像头槽位 | 在 `0x08020400` 放置 32 B `"KEIL"`，供 Bootloader 识别调试器直烧的镜像 | `__attribute__((used, section(".ARM.__at_0x08020400")))` 的 32 B 数组 |
 | 向量表基址 | 在 `main()` 之前把 `SCB->VTOR` 指向 App 区，替代 `VECT_TAB_OFFSET` 宏 | `__attribute__((constructor))` |
-| 命令监听 | 监听 `CMD 0x40`，写请求标志并软复位 | `AppBootCmd_Feed()` 有状态增量投喂 / `AppBootCmd_Check()` 无状态只看开头，均自带校验 |
+| 命令监听 | 监听 IAP 帧并直接响应：`PING(0x01)` 回版本 + `"AP"`；`REBOOT(0x30)` 回 ACK 后软复位回 App；`ENTER_BOOT(0x40)` 写标志并软复位驻留 BL；其余命令静默忽略 | `AppBootCmd_Feed()` 有状态增量投喂 / `AppBootCmd_Check()` 无状态只看开头，均自带 CRC16 校验 |
+| 应答发送 | 把应答帧经 `Uart_Debug` 阻塞发出；移植工程时只改 `app_tx()` | `Uart_Send_Data(&Uart_Debug, ...)` |
+
+> App 的回显仍由应用主循环负责，位于 `AppBootCmd_Feed()` 之前，因此主机收到的是「回显 +（若有）应答」两帧；
+> 上位机已能跳过回显并在 250 ms 宽限内等待真实应答。
 
 > `const` 在 C 中默认是外部链接，因此镜像头数组**不可**放在头文件里被多个 `.c` 包含，
 > 否则链接报 `L6200E: Symbol multiply defined`（已实测）。

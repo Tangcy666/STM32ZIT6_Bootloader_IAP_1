@@ -73,8 +73,11 @@ term 选项：--send / --send-hex / --expect / --duration / --eol / --enc / --he
 退出码：0 成功，1 运行时失败，2 参数错误，3 --expect 超时未匹配
 
 注意：
-  - 设备运行 App 时会原样回显串口数据。此时 IapCli 会明确报「设备未处于 Bootloader：
-    收到请求帧回显（App 正在运行）」，加 --enter 或先执行 enter-boot 即可。
+  - App 运行期直接响应 PING 与 REBOOT（串口端口模块 iap_app_port.c）：
+    ping 返回「App version 1.0 tag=AP」，reboot 直接重启回 App。
+  - info / read / download / bench 仍需 Bootloader：App 只会先回显请求帧，
+    IapCli 报「设备未处于 Bootloader：收到请求帧回显（App 正在运行）」，加 --enter 自动切入。
+  - reboot 发送后等待约 1 s（越过 BL 800 ms 启动窗口），设备自动回到 App（若镜像有效）。
   - download 只接受 .hex（含 .ihx / .ihex，按 Intel HEX 解析）与 .bin（按原始二进制）；
     其他扩展名（.txt / .md 等）直接按参数错误拒绝，不再默认按 raw bin 烧写。
     若文件确为原始二进制，请把扩展名改为 .bin。
@@ -88,12 +91,13 @@ term 选项：--send / --send-hex / --expect / --duration / --eol / --enc / --he
 各命令什么时候用
 ----------------
   ports       看电脑上现有哪些串口（换机器或刚插上设备时先查）
-  ping        确认设备在线、读 Bootloader 版本；下载前先握手排查链路
-              设备在跑 App 时加 --enter 自动切入
-  info        看当前镜像大小与是否有效；升级前后对比
+  ping        确认设备在线、判断当前模式：tag=BL 表示 Bootloader，tag=AP 表示 App；
+              下载前先握手排查链路；加 --enter 可从 App 切入 Bootloader
+  info        看当前镜像大小与是否有效；升级前后对比（需 Bootloader）
               设备在跑 App 时加 --enter 自动切入
   enter-boot  设备在跑 App，需要它进入升级模式（之后可 info / download）
-  reboot      重启设备；也可在 download 时加 --reboot 自动完成
+  reboot      重启设备（App 与 BL 均直接响应），约 1 s 后回到 App；
+              也可在 download 时加 --reboot 自动完成
   download    升级固件。只接受 .hex / .bin 文件；先校验文件再动设备，
               坏文件不会切进 Bootloader。设备在 App 时加 --enter 自动切入；
               加 --reboot 完成后重启
@@ -132,12 +136,12 @@ AI 或脚本调用时统一加 --json：stdout 只输出一个 JSON 对象，不
 
 推荐调用顺序：
   1) IapCli ports                                查询可用串口
-  2) IapCli --port COM3 --json ping --enter      握手；设备在跑 App 也会自动切入 Bootloader
-  3) IapCli --port COM3 --json info --enter      查看镜像信息
+  2) IapCli --port COM3 --json ping              握手：tag=BL 已在 Bootloader；tag=AP 在 App
+  3) IapCli --port COM3 --json info --enter      需要升级/查询时自动切入 Bootloader
   4) IapCli --port COM3 term --send "AT+RST" --expect "ready" --duration 5 --json
        发一条指令并等待关键字；命中立即返回（通常几毫秒），不读键盘
   5) IapCli --port COM3 --json download App.hex --enter --reboot
-       设备在 App 也会自动切入 Bootloader 再下载
+       设备在 App 也会自动切入 Bootloader 再下载，完成后自动重启回 App
 
 输出约定：
   - 成功：{"ok":true,"command":"...","result":...}

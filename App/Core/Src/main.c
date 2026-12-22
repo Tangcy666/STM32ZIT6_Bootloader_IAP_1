@@ -64,7 +64,7 @@ static void MPU_Config(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 /* IAP 相关代码均在 myCode/Software/iap_app_port.c：
- *   镜像头标记 + VTOR + 运行期切升级命令监听
+ *   镜像头标记 + VTOR + 串口命令监听（PING 应答 / REBOOT 重启 / ENTER_BOOT 进入升级）
  * 本文件仅保留对 AppBootCmd_Feed() 的一次调用。 */
 
 /* USER CODE END 0 */
@@ -143,7 +143,7 @@ int main(void)
       echo_len = Uart_Read(&Uart_Debug, echo_buf, echo_len);
       Uart_Send_Data(&Uart_Debug, echo_buf, echo_len);
 
-      /* 监听"进入 Bootloader"命令：命中则写标志并软复位，不返回 */
+      /* 解析 IAP 命令：PING 直接应答；REBOOT / ENTER_BOOT 软复位（后者驻留 Bootloader） */
       AppBootCmd_Feed(echo_buf, echo_len);
     }
 

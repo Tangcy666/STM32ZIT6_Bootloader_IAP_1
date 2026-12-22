@@ -428,11 +428,19 @@ public partial class MainWindow : Window
     {
         try
         {
-            string ver = await Task.Run(() => _dev!.Ping());
-            TxtVersion.Text = ver;
-            Log($"PING: {ver}", BgOk);
-            var info = await Task.Run(() => _dev!.Info());
-            UpdateInfo(info);
+            PingInfo p = await Task.Run(() => _dev!.PingInfo());
+            TxtVersion.Text = p.ToString();
+            if (p.IsBootloader)
+            {
+                Log($"PING: {p}", BgOk);
+                var info = await Task.Run(() => _dev!.Info());
+                UpdateInfo(info);
+            }
+            else
+            {
+                Log($"PING: {p}（App 模式；下载时会自动切入 Bootloader）", BgWarn);
+                SetStatus("已连接（App 模式）", BgWarn);
+            }
         }
         catch (Exception ex)
         {
@@ -787,9 +795,9 @@ public partial class MainWindow : Window
                 bool inBoot;
                 try
                 {
-                    _dev.Ping();
-                    inBoot = true;
-                    Log("已在 Bootloader，直接下载", BgDim);
+                    inBoot = _dev.PingInfo().IsBootloader;
+                    if (inBoot) Log("已在 Bootloader，直接下载", BgDim);
+                    else Log("设备在 App，正在切入 Bootloader…", BgWarn);
                 }
                 catch (IapException)
                 {
@@ -815,16 +823,17 @@ public partial class MainWindow : Window
             Log($"CRC32 = 0x{result.Crc:X8}", BgDim);
 
             TxtPhase.Text = "重启并等待 App 启动…";
-            _dev.Reboot();
-            await Task.Delay(1200);
+            await Task.Run(() => _dev.Reboot());     // 内部等待启动窗口结束，回到 App
 
             try
             {
-                var info = await Task.Run(() => _dev.Info());
-                UpdateInfo(info);
-                Log($"重启完成，镜像长度 {info.Length} B，有效 {info.IsValid}", BgOk);
+                PingInfo p = await Task.Run(() => _dev.PingInfo());
+                Log($"重启完成，设备响应：{p}", BgOk);
             }
-            catch { /* 重启后 INFO 偶发失败，不影响结论 */ }
+            catch (Exception ex)
+            {
+                Log($"重启完成，但探测失败：{ex.Message}", BgWarn);
+            }
 
             SetStatus("下载完成", BgOk);
         }
@@ -912,12 +921,18 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 设备可能正在运行 App，测速前先确保处于 Bootloader
+        // 设备可能正在运行 App，测速前先确认处于 Bootloader（PingInfo 区分 tag=BL / AP）
+        bool inBoot;
         try
         {
-            _dev.Ping();
+            inBoot = _dev.PingInfo().IsBootloader;
         }
         catch (IapException)
+        {
+            inBoot = false;
+        }
+
+        if (!inBoot)
         {
             var r = MessageBox.Show(this,
                 "设备当前不在 Bootloader 模式。\n测速需要进入升级模式，是否现在切入？",

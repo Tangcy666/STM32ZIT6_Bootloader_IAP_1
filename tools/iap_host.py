@@ -65,6 +65,7 @@ class BL:
     def __init__(self, port: str = None, baud: int = 460800, ser=None):
         self.ser = ser if ser is not None else serial.Serial(port, baud, timeout=0.005)
         self.seq = 1
+        self._rxbuf = bytearray()
 
     def close(self):
         self.ser.close()
@@ -75,36 +76,39 @@ class BL:
         body = struct.pack("<HBH", seq, cmd, len(payload)) + payload
         frame = bytes([HEAD0, HEAD1]) + body + struct.pack("<H", crc16_ccitt(body))
         self.ser.reset_input_buffer()
+        self._rxbuf.clear()
         self.ser.write(frame)
         return seq
 
     def _read_frame(self, timeout: float):
+        # 使用跨调用保留的接收缓冲：同一批数据可能包含多帧（App 回显请求帧 + 真实应答）
         deadline = time.time() + timeout
-        buf = bytearray()
-        while time.time() < deadline:
+        buf = self._rxbuf
+        while True:
+            while len(buf) >= 7:
+                if buf[0] != HEAD0 or buf[1] != HEAD1:
+                    del buf[0]
+                    continue
+                seq, cmd, ln = struct.unpack_from("<HBH", buf, 2)
+                total = 2 + 5 + ln + 2
+                if len(buf) < total:
+                    break
+                body = bytes(buf[2:7 + ln])
+                crc_rx = struct.unpack_from("<H", buf, 7 + ln)[0]
+                payload = bytes(buf[7:7 + ln])
+                del buf[:total]
+                if crc16_ccitt(body) != crc_rx:
+                    continue
+                return seq, cmd, payload
+            if time.time() >= deadline:
+                return None
             # 只读当前已到达的字节：read(N) 会等满 N 字节或超时，会白等一个 timeout
             pending = self.ser.in_waiting
             chunk = self.ser.read(pending) if pending else self.ser.read(1)
             if chunk:
                 buf.extend(chunk)
-                while len(buf) >= 7:
-                    if buf[0] != HEAD0 or buf[1] != HEAD1:
-                        del buf[0]
-                        continue
-                    seq, cmd, ln = struct.unpack_from("<HBH", buf, 2)
-                    total = 2 + 5 + ln + 2
-                    if len(buf) < total:
-                        break
-                    body = bytes(buf[2:7 + ln])
-                    crc_rx = struct.unpack_from("<H", buf, 7 + ln)[0]
-                    frame = bytes(buf[:total])
-                    del buf[:total]
-                    if crc16_ccitt(body) != crc_rx:
-                        continue
-                    return seq, cmd, frame[7:7 + ln]
             else:
                 time.sleep(0.002)
-        return None
 
     @staticmethod
     def _nak_error(cmd: int, rpl: bytes) -> RuntimeError:
@@ -121,23 +125,34 @@ class BL:
         last_err = "no response"
         for _ in range(RETRY):
             seq = self._send(cmd, payload)
-            got = self._read_frame(timeout)
+            # App 会回显请求帧，但若 App 实现了协议应答（PING/REBOOT），
+            # 真实应答紧跟回显到达：跳过回显继续读；只有宽限期后仍无应答才判定"仅回显"
+            saw_echo = False
+            got = None
+            while True:
+                frame = self._read_frame(0.25 if saw_echo else timeout)
+                if frame is None:
+                    break
+                rseq, rcmd, rpl = frame
+                if rseq == seq and rcmd == cmd and rpl == payload:
+                    saw_echo = True
+                    continue
+                got = frame
+                break
             if got is None:
+                if saw_echo:
+                    raise RuntimeError("设备未处于 Bootloader：收到请求帧回显（App 正在运行）。"
+                                       "请先执行 enter-boot")
                 last_err = "no response"
                 continue
             rseq, rcmd, rpl = got
-            # App 运行时会原样回显请求帧（seq 相同、cmd 无应答位、负载相同）
-            if rseq == seq and rcmd == cmd and rpl == payload:
-                raise RuntimeError("设备未处于 Bootloader：收到请求帧回显（App 正在运行）。"
-                                   "请先执行 enter-boot")
             if rseq != seq or rcmd != (cmd | RSP_FLAG):
                 last_err = (f"帧不匹配：期望 seq={seq} cmd=0x{cmd | RSP_FLAG:02X}，"
                             f"收到 seq={rseq} cmd=0x{rcmd:02X}")
                 continue
-            # NAK：长度 5 且首字节 0x01。PING/INFO 正常应答可能以 0x01 开头；
-            # READ 成功应答是原始数据，也可能恰好 5 字节以 0x01 开头，由 read() 按长度判定
-            if (len(rpl) == 5 and rpl[0] == 0x01
-                    and cmd not in (CMD_PING, CMD_INFO, CMD_READ)):
+            # NAK：长度 5（err + extra(4)）。PING(4)/INFO(16) 长度固定；READ 成功应答是
+            # 原始数据，可能恰好 5 B，由 read() 按长度判定；其余命令正常应答不会是 5 B
+            if len(rpl) == 5 and cmd not in (CMD_PING, CMD_INFO, CMD_READ):
                 raise self._nak_error(cmd, rpl)
             return True, rpl
         if last_err == "no response":
@@ -148,7 +163,9 @@ class BL:
     def ping(self):
         _, pl = self.request(CMD_PING)
         ver = (pl[0] << 8) | pl[1]
-        return f"BL version {ver >> 8}.{ver & 0xFF} tag={pl[2:4].decode(errors='replace')}"
+        tag = pl[2:4].decode(errors='replace')
+        kind = {"BL": "BL", "AP": "App"}.get(tag, "Device")
+        return f"{kind} version {ver >> 8}.{ver & 0xFF} tag={tag}"
 
     def info(self):
         _, pl = self.request(CMD_INFO)
@@ -168,8 +185,9 @@ class BL:
         self.request(CMD_END, struct.pack("<I", crc), timeout=10.0)
 
     def reboot(self):
+        """重启：等待约 1 s 越过 BL 启动窗口（800 ms），使设备回到 App。"""
         self._send(CMD_REBOOT, b"")
-        time.sleep(0.2)
+        time.sleep(1.0)
 
     def read(self, addr: int, length: int) -> bytes:
         """读内存/Flash。设备单帧上限 32 B，这里自动分片拼接。
@@ -323,10 +341,13 @@ def main():
             time.sleep(0.8)                      # App 收到后软复位，BL 驻留
             for _ in range(6):
                 try:
-                    print("entered bootloader:", dev.ping())
-                    break
+                    p = dev.ping()
+                    if p.startswith("BL "):      # App 也可能应答 tag=AP，需确认已切到 BL
+                        print("entered bootloader:", p)
+                        break
                 except RuntimeError:
-                    time.sleep(0.2)
+                    pass
+                time.sleep(0.2)
             else:
                 print("no response after enter-boot")
 

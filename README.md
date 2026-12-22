@@ -208,15 +208,15 @@ IapCli.exe --port COM3 bench --sizes 64,128,512
 
 | 命令 | 说明 |
 |---|---|
-| `ping` / `info` | 握手、查询设备信息（设备在跑 App 时可加 `--enter`） |
-| `enter-boot` / `reboot` | 切入 Bootloader / 重启 |
+| `ping` / `info` | 握手、查询设备信息；App 运行时 `ping` 返回 `App version 1.0 tag=AP`，其余命令可加 `--enter` |
+| `enter-boot` / `reboot` | 切入 Bootloader / 重启（App 与 BL 均直接响应；等待约 1 s 回到 App） |
 | `download <file> [--reboot] [--enter]` | 下载固件；仅接受 `.hex` / `.bin`（其他扩展名拒绝），解析校验通过后才切入 Bootloader |
 | `read <addr> <len> [--enter]` | 读内存/Flash，地址为十六进制；`len` 1..4096，按设备上限 32 B/帧自动分片 |
 | `bench [--sizes a,b,c] [--enter]` | 分尺寸测速（会用合成镜像覆盖 App 区） |
 | `term [选项]` | 普通串口终端：`--send` / `--send-hex` / `--expect` / `--duration`，也支持管道与交互（Ctrl+C 退出） |
 | `ports` | 列出可用串口 |
 
-全局选项 `--port`（默认 COM3）、`--baud`（默认 460800）、`--enter`、`--json`（stdout 只输出一个 JSON 对象，便于机器解析）。退出码 0 成功 / 1 运行时失败 / 2 参数错误 / 3 `--expect` 超时，适合脚本与 AI 调用。设备运行 App 时串口会回显请求帧，CLI 直接提示「设备未处于 Bootloader」而非误报超时；`READ` 只校验长度不校验地址（未编程区读回 `0xFF`）。各命令、`term` 三种形态（批处理 / 管道 / 交互）与各选项的适用场景见 `dist/使用说明.txt`，参数细节见 [`tools/IapCli/README.md`](tools/IapCli/README.md)。
+全局选项 `--port`（默认 COM3）、`--baud`（默认 460800）、`--enter`、`--json`（stdout 只输出一个 JSON 对象，便于机器解析）。退出码 0 成功 / 1 运行时失败 / 2 参数错误 / 3 `--expect` 超时，适合脚本与 AI 调用。App 运行时直接响应 `PING`（tag=AP）与 `REBOOT`；`info/read/download/bench` 仍由 Bootloader 提供，CLI 检测到 App 或回显后给出明确提示，`--enter` 可自动切入。`READ` 只校验长度不校验地址（未编程区读回 `0xFF`）。各命令、`term` 三种形态（批处理 / 管道 / 交互）与各选项的适用场景见 `dist/使用说明.txt`，参数细节见 [`tools/IapCli/README.md`](tools/IapCli/README.md)。
 
 面向 AI 的一次调用示例（发命令、等关键字、拿结构化结果）：
 
@@ -254,13 +254,14 @@ python tools/iap_bench.py --port COM7 --sizes 64,128,512
 
 把这两个文件复制到你的工程（建议放 `myCode/Software/`，该目录不被 CubeMX 清理），`.c` 加入 Keil 工程。
 
-该模块承担三项职责：
+该模块承担四项职责：
 
 | 职责 | 实现方式 |
 |---|---|
 | 在 `0x08020400` 放置 32 B `"KEIL"` 标记，供 Bootloader 识别调试器直烧的镜像 | `__attribute__((used, section(".ARM.__at_0x08020400")))` |
 | 在 `main()` 之前设置 `SCB->VTOR`，使中断向量表指向 App 区 | `__attribute__((constructor))` |
-| 监听 `CMD 0x40`，写请求标志并软复位，切入升级模式 | `AppBootCmd_Feed()`，自带帧同步与 CRC16 |
+| 监听 IAP 命令并直接响应：`PING` 回版本 + `"AP"`、`REBOOT` 回 ACK 后重启回 App、`ENTER_BOOT` 写标志并软复位入驻留 Bootloader | `AppBootCmd_Feed()`，自带帧同步与 CRC16 |
+| 发送应答帧（默认走 `Uart_Debug`；换工程只改 `app_tx()`） | `Uart_Send_Data(&Uart_Debug, ...)`（`uart.h`） |
 
 构造函数在 C 库初始化阶段（`__rt_entry`）执行，早于 `main()`，因此 `SystemClock_Config()` 与任何中断发生前 VTOR 已就位。这样无需在 Keil 里添加 `VECT_TAB_OFFSET` / `USER_VECT_TAB_ADDRESS` 宏，也无需往 `main.c` 粘贴数组。
 
@@ -272,11 +273,13 @@ python tools/iap_bench.py --port COM7 --sizes 64,128,512
 ```c
 #include "iap_app_port.h"
 
-/* 命中 CMD_ENTER_BOOT 时写标志并 NVIC_SystemReset()，不返回 */
+/* PING 直接应答；REBOOT / ENTER_BOOT 软复位（后者驻留 Bootloader），不返回 */
 AppBootCmd_Feed(rx_buf, rx_len);
 ```
 
-这一步使设备能在**运行期间**响应上位机的"进入升级模式"命令，即 GUI 的"自动切入 Bootloader"与 `iap_host.py enter-boot` 所依赖的能力。不调用时，设备只能在手动复位后的 800 ms 窗口内被握手捕获。
+这一步使设备能在**运行期间**响应上位机命令：`ping` 直接返回 `App version 1.0 tag=AP`、`reboot` 直接重启回 App、`enter-boot` 切入升级模式（GUI 的"自动切入 Bootloader"依赖于此）。不调用时，设备只能回显串口数据，`PING`/`REBOOT`/`ENTER_BOOT` 均无应答，只能在手动复位后的 800 ms 窗口内被握手捕获。
+
+模块通过 `uart.h` 的 `Uart_Send_Data(&Uart_Debug, ...)` 发送应答；移植到其它工程时只需修改 `iap_app_port.c` 中的 `app_tx()`。
 
 调用位置须是"本次新收到的原始字节"，不可传入缓冲区全量，否则同一帧会被重复投喂。本仓库的做法是在主循环读走一帧后立即投喂（`App/Core/Src/main.c` 中 `Uart_GetAvailableData` / `Uart_Read` 之后）。
 
@@ -360,7 +363,7 @@ python tools/iap_host.py --port COM3 download App/MDK-ARM/Test/Test.hex --reboot
 |---|---|---|
 | 1 | IROM 起始 `0x08020000`，大小 ≤ `0x1E0000` | 跳转即 HardFault（`CFSR=0x20000`，`PC=0`） |
 | 2 | 已加入 `iap_app_port.c/.h`：`0x08020400` 有 32 B `"KEIL"`，且 VTOR 被设为 `0x08020000` | 调试器烧录后设备停留 Boot 模式，或中断跳转异常 |
-| 3 | 收包路径已调用 `AppBootCmd_Feed()` | GUI 的"自动切入"与 `enter-boot` 失效，只能手动复位抢 800 ms 窗口 |
+| 3 | 收包路径已调用 `AppBootCmd_Feed()` | App 不响应 `PING`/`REBOOT`/`ENTER_BOOT`，GUI 的"自动切入"与 `enter-boot` 失效，只能手动复位抢 800 ms 窗口 |
 | 4 | `SystemClock_Config()` 自包含，不依赖既有时钟 | 进入 `Error_Handler()` 或时钟异常 |
 | 5 | 镜像 ≤ 1.92 MB | 下载被 `BEGIN` 拒绝（`NAK 0x01`） |
 | 6 | 串口波特率 460800（含透传模块） | 握手无响应或数据乱码 |
