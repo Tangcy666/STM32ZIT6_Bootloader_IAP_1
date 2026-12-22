@@ -169,6 +169,39 @@ static void handle_begin(uint16_t seq, const uint8_t *pl, uint16_t len)
     reply_ack(seq, out, 4U);
 }
 
+/* 写入一个数据块。
+ *
+ * 首块（addr == IAP_APP_BASE）内含镜像头槽位 0x400..0x41F：
+ * 跳过这 32 B FlashWord 不编程，留给 END 阶段校验通过后由
+ * Iap_Image_WriteHeader() 一次写入 IMAP 头。
+ *
+ * STM32H7 的 Flash 以 32 B FlashWord 为编程单位并附带 ECC，同一 FlashWord
+ * 不擦除不允许重复编程（数据只能 1→0，且 ECC 与本次编程的数据绑定）。
+ * 早先先把头区写成 0xFF 再覆写 IMAP 头会造成同一 FlashWord 被编程两次，
+ * 属于违规用法，故改为整块跳过、头区只在最后写一次。
+ */
+static bool flash_write_block(uint32_t addr, const uint8_t *data, uint32_t len)
+{
+    const uint32_t tail_off = IAP_HDR_OFFSET + 32U;
+
+    if ((addr != IAP_APP_BASE) || (len <= IAP_HDR_OFFSET))
+    {
+        return Iap_Flash_Write(addr, data, len);
+    }
+
+    if (!Iap_Flash_Write(addr, data, IAP_HDR_OFFSET))
+    {
+        return false;
+    }
+
+    if (len <= tail_off)
+    {
+        return true;
+    }
+
+    return Iap_Flash_Write(addr + tail_off, data + tail_off, len - tail_off);
+}
+
 static void handle_data(uint16_t seq, const uint8_t *pl, uint16_t len)
 {
     uint32_t offset;
@@ -219,14 +252,8 @@ static void handle_data(uint16_t seq, const uint8_t *pl, uint16_t len)
     if (s_block_len == IAP_BLOCK_SIZE)
     {
         /* 满 128 KB：先落盘，再回 ACK（主机在等 ACK，不会在此期间发送） */
-        if (s_block_base == 0U)
-        {
-            /* 首块含镜像头槽位：清成 0xFF，避免镜像自带的 "KEIL" 标记锁死位，
-               否则整包校验通过后无法再写入 IMAP 头（Flash 只能 1→0） */
-            memset(&s_block[IAP_HDR_OFFSET], 0xFF, 32U);
-        }
         Boot_Led_Set(BOOT_LED_BUSY);        /* 编程期间常亮 */
-        if (!Iap_Flash_Write(IAP_APP_BASE + s_block_base, s_block, IAP_BLOCK_SIZE))
+        if (!flash_write_block(IAP_APP_BASE + s_block_base, s_block, IAP_BLOCK_SIZE))
         {
             s_dl_active = false;
             Boot_Led_Set(BOOT_LED_ERROR);
@@ -276,12 +303,7 @@ static void handle_end(uint16_t seq, const uint8_t *pl, uint16_t len)
         {
             memset(&s_block[s_block_len], 0xFF, pad);
         }
-        /* 镜像不足 128 KB 时头部位仍在首块内，同样清掉直烧标记 */
-        if ((s_block_base == 0U) && (n > (IAP_HDR_OFFSET + 32U)))
-        {
-            memset(&s_block[IAP_HDR_OFFSET], 0xFF, 32U);
-        }
-        if (!Iap_Flash_Write(IAP_APP_BASE + s_block_base, s_block, n))
+        if (!flash_write_block(IAP_APP_BASE + s_block_base, s_block, n))
         {
             s_dl_active = false;
             Boot_Led_Set(BOOT_LED_ERROR);

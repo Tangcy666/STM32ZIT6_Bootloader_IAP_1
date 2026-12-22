@@ -36,6 +36,7 @@
 | 用"读满 N 字节"的 API 读 ACK | 传输只有 14 KB/s | 按 `BytesToRead` / `in_waiting` **只读当前已到达的字节**。否则每帧白等一个超时，实测差 3 倍 |
 | 单帧跨 128 KB 块边界 | `DATA` 被拒绝 | 每帧长度要按块边界裁剪：`min(CHUNK, total-off, BLOCK-(off%BLOCK))` |
 | 整包 CRC 未把头区置 `0xFF` | 下载前后 CRC 对不上，`END` 失败 | 计算 CRC32 时把 `0x08020400` 的 32 B 按 `0xFF` 参与（两端一致） |
+| 数据阶段先把头区写成 `0xFF`，`END` 再写 IMAP 头 | 同一 32 B FlashWord 被编程两次；STM32H7 ECC 与单次编程绑定，可能触发 DBECCERR / HardFault | 数据阶段写首块时**跳过** `0x400..0x41F`（`flash_write_block()` 分 `[0,0x400)` 与 `[0x420,len)` 两段写入），头区保持擦除态，仅在 `END` 校验通过后写一次 |
 | `BEGIN` 超时按固定值 | 大镜像擦除超时 | 超时要按扇区数放大（擦 128 KB 约 0.8 s），公式：`5s + sectors × 3s` |
 
 ## 5. 工具链与环境

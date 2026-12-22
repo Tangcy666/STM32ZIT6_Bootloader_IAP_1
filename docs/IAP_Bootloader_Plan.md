@@ -570,18 +570,21 @@ __attribute__((used, section(".ARM.__at_0x08020400")))
 const uint8_t boot_hdr_reserved[32] = { 0x4B,0x45,0x49,0x4C, 0xFF ... };
 ```
 
-### 关键约束：IAP 写入时必须先清头区
+### 关键约束：IAP 写入时不能碰头区 FlashWord
 
-镜像里既然带了 `"KEIL"`，IAP 下载写首块时若原样落盘，就会把 `0x08020400` 的某些位写成 0；随后写 IMAP 头需要把 0 改回 1——**Flash 做不到**，写头必失败。因此 BL 在落盘前把头区强制改回 `0xFF`：
+镜像里带了 `"KEIL"`，但头区只能由 `END` 最后写入一次。原因是 STM32H7 以 32 B FlashWord 为编程单位并附带 ECC，**同一 FlashWord 不擦除不能重复编程**：若首块落盘时连头区一起写（哪怕先写成 `0xFF`），随后再覆写 IMAP 头，就构成对 `0x08020400` 的二次编程，属于违规用法，可能造成 ECC 不一致。
+
+因此 BL 的 `flash_write_block()` 在写首块（`addr == IAP_APP_BASE`）时跳过 `0x400..0x41F` 这 32 B：
 
 ```c
-if (s_block_base == 0U)
-{
-    memset(&s_block[IAP_HDR_OFFSET], 0xFF, 32U);   /* 首块含头槽位 */
-}
+/* 首块：先写 [0, 0x400)，跳过 0x400..0x41F 头区，再写 [0x420, len) */
+if (!Iap_Flash_Write(addr, data, IAP_HDR_OFFSET)) return false;
+return Iap_Flash_Write(addr + 0x420, data + 0x420, len - 0x420);
 ```
 
+头区保持擦除态 `0xFF`，直到 `END` 校验整包通过后由 `Iap_Image_WriteHeader()` **一次写入** IMAP 头。
 整包 CRC 的约定本来就是"头区按 0xFF 参与"，所以主机、BL 校验、实际落盘三者仍然一致。
+（不足 128 KB 的尾块同样走 `flash_write_block()`，规则一致。）
 
 ### 验证记录
 
